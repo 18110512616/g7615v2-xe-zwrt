@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=lucky
 PKG_VERSION:=3.5.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE:=lucky_$(PKG_VERSION)_Linux_arm64.tar.gz
 PKG_SOURCE_URL:=https://github.com/gdy666/lucky/releases/download/v$(PKG_VERSION)
@@ -29,6 +29,14 @@ define Package/lucky/description
  集成端口转发、内网穿透(STUN)、DDNS、反向代理、Web 服务、
  WebDAV、远程桌面等能力，自带 Web 面板，默认监听 :16601。
  包内只放二进制与 procd 启动脚本，配置由 Lucky 自身在 /etc/lucky 维护。
+endef
+
+# 上游 tarball 没有顶层目录（根下直接是 lucky / LICENSE / scripts/），
+# 默认的 PKG_UNPACK 是 `tar -C $(PKG_BUILD_DIR)/..`，会把文件散到 build_dir 根下，
+# 导致 $(PKG_BUILD_DIR)/lucky 不存在、安装阶段报 cannot stat。这里改成解进 $(PKG_BUILD_DIR)。
+define Build/Prepare
+	mkdir -p $(PKG_BUILD_DIR)
+	tar -xzf $(DL_DIR)/$(PKG_SOURCE) -C $(PKG_BUILD_DIR)
 endef
 
 define Build/Configure

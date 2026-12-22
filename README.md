@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.6**
+- 版本：**v1.0.7**
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -160,6 +160,15 @@ bpftool prog list 2>/dev/null | grep -i dae   # 若装了 bpftool
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.7
+
+- 修复 `package/lucky` 构建失败（run #3 唯一报错点，`dae` 2.1.1 与 `luci-app-dae` 已在这一轮编译通过）：
+  上游 `lucky_3.5.0_Linux_arm64.tar.gz` 根下直接是 `lucky` 二进制，没有 `lucky-3.5.0/` 顶层目录；
+  OpenWrt 默认 `PKG_UNPACK` 解到 `$(PKG_BUILD_DIR)/..`，文件散落导致
+  `install: cannot stat '.../lucky-3.5.0/lucky'`
+- `packages/lucky/Makefile` 增加 `Build/Prepare`：`tar -xzf $(DL_DIR)/$(PKG_SOURCE) -C $(PKG_BUILD_DIR)`，
+  `PKG_RELEASE` 1 → 2
 
 ### v1.0.6
 
