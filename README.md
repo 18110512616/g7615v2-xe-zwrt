@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.7**
+- 版本：**v1.0.8**
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -35,7 +35,7 @@ gh workflow run build.yml -f publish_release=true
 
 ## 刷机
 
-完整顺序、判据与红线见 **[docs/FLASH-XE.md](docs/FLASH-XE.md)**。三条不能省的：
+面向玩家的完整图文级步骤（准备清单、三服务、备份、生成 env、写 env_A/env_B、验收、回退、排障、FAQ）见 **[docs/FLASH-XE.md](docs/FLASH-XE.md)**。三条不能省的：
 
 1. **先备份整片 256 MiB**，没备份完不动手
 2. 首刷必须用 `-mod.itb` 引导内存版，否则写不进 env
@@ -160,6 +160,16 @@ bpftool prog list 2>/dev/null | grep -i dae   # 若装了 bpftool
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.8
+
+- 新增 `scripts/make_env.py`：跨平台（Windows / Linux / macOS，纯标准库）从自己的原厂 env 备份生成
+  `env_A_tftp_initramfs.bin`（TFTP 引导内存版）与 `env_B_flash_boot.bin`（flash 终态启动）；
+  支持整片备份自动截 `0x280000` 处 128 KiB、`--offset`、`--serverip`、`--ipaddr`、`--show`，
+  写前校验源 CRC32、保留键序、只改必要键、写后自检；实测输出与原实测仓库的同名 env 文件 md5 一致
+- 重写 `docs/FLASH-XE.md` 为面向玩家的详细刷机指南：准备清单（本仓库 Release + 第三方工具来源）、
+  PC 网络与三个临时服务、六阶段步骤与每步判据、刷后验收与 Lucky/dae 初始设置、日常升级、回退、
+  红线清单、分层故障排查、抢救物资、FAQ、端口/文件/分区速查表
 
 ### v1.0.7
 
