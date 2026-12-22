@@ -113,6 +113,20 @@ jobs:
           test -d package/feeds/luci/luci-app-passwall || test -d package/feeds/*/luci-app-passwall \
             || echo "::warning::luci-app-passwall 未在 feeds 中注册，将在 config 断言处失败"
 
+      - name: Vendor in-tree packages
+        run: |
+          # 自建包在仓库 packages/ 下，复制进上游源码树参与编译
+          shopt -s nullglob
+          for p in packages/*/; do
+            name=$(basename "$p")
+            rm -rf "zwrt/package/$name"
+            cp -a "$p" "zwrt/package/$name"
+            echo "vendored: $name -> zwrt/package/$name"
+            ls "zwrt/package/$name"
+          done
+          # defconfig 会复用 tmp/ 里的旧元数据，新增包必须清掉才会被扫描到
+          rm -rf zwrt/tmp
+
       - name: Apply .config
         env:
           WITH_PASSWALL: ${{ inputs.with_passwall || 'true' }}
@@ -136,6 +150,7 @@ jobs:
             CONFIG_CCACHE \
             CONFIG_PACKAGE_luci-app-fwupdate \
             CONFIG_PACKAGE_luci-app-ttyd \
+            CONFIG_PACKAGE_lucky \
             CONFIG_PACKAGE_openssh-sftp-server ; do
             if grep -q "^${opt}=y$" .config; then echo "OK      ${opt}"; else echo "::error::${opt} 未生效"; missing=1; fi
           done

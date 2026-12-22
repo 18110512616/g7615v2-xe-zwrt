@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.1**
+- 版本：**v1.0.2**
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -16,6 +16,8 @@
 | `*-initramfs-mod.itb` | **电信版首刷必用**：放开内存版分区只读，能写 `env_B` |
 | `*-initramfs-mod.dtb` | 补丁后的 DTB，供核对 |
 | `SHA256SUMS.txt` | 全产物校验和 |
+
+固件内置：PassWall + Hysteria2、**Lucky 3.5.0**、fwupdate、ttyd、UPnP、WOL、DDNS-Cloudflare、DiskMan、openssh-sftp-server。
 
 ## 用法
 
@@ -41,6 +43,30 @@ gh workflow run build.yml -f publish_release=true -f with_passwall=true
 3. `flash_erase` 只碰 `0x280000` 一个块，且它吃的是**字节偏移**不是块号
 
 电信版真机实测记录与 `env_A`/`env_B` 生成工具：<https://github.com/mrhan2011/G7615v2>
+
+## 内置插件：Lucky
+
+自建包在 `packages/lucky/`，由 workflow 的 **Vendor in-tree packages** 步骤复制进上游源码树参与编译。
+
+| 项 | 值 |
+|---|---|
+| 版本 | **3.5.0**（上游 `gdy666/lucky` 最新正式版，按 `PKG_HASH` 锁定） |
+| 二进制 | 官方 release 的 `lucky_3.5.0_Linux_arm64.tar.gz` 内的 aarch64 **静态**文件，不做本地交叉编译 |
+| 安装位置 | `/usr/share/lucky/lucky` |
+| 面板 | 默认监听 `:16601`，浏览器直接访问 `http://<光猫IP>:16601` |
+| 服务 | procd 托管，`/etc/init.d/lucky`；开关与配置目录走 `/etc/config/lucky` |
+| 配置 | Lucky 自身在 `/etc/lucky/` 维护，本包不覆盖已有配置 |
+
+常用命令：
+
+```sh
+/etc/init.d/lucky status
+uci set lucky.main.enabled=0 && uci commit lucky && /etc/init.d/lucky stop   # 关掉
+```
+
+要点：`ulimit -n` 在启动时抬到 999999（官方 systemd 用 `LimitNOFILE=999999`，反代场景句柄需求大），异常退出由 procd 自动拉起。
+
+> 说明：上游 `gdy666/lucky` 的 tag 只到 **v3.5.0**，没有 3.8.x。若你记得的是别的项目版本号，告诉我具体来源，我按那个锁。
 
 ## 关于 `-mod.itb`
 
@@ -71,11 +97,19 @@ gh workflow run build.yml -f publish_release=true -f with_passwall=true
 ## 不做什么
 
 - 不集成 iStore（feed vendor 步骤容易在 defconfig 阶段被静默裁掉，换稳定性）
+- 暂不集成 NaiLink/daed：它的 eBPF 分流强依赖内核 BTF，而 ZWRT 目标内核 `CONFIG_DEBUG_INFO_BTF` 未开、NaiLink 现成的 `.btf` 也只针对 rockchip/x86 的 6.12 内核，强塞会让内核编译变重且大概率匹配不上。等要上的时候单独开 `DEBUG_INFO_REDUCED=n` + `DEBUG_INFO_BTF=y` 并跑一轮验证
 - 不打 FTTR V2 SerDes 测试补丁（`#275`/`#323` 是下联从猫的实验性改动，未稳定前不进基线）
 - 不改 DTS、不改内核、不动 PON 校准路径——电信 XE 与联通版共用同一板型定义，实测可引导
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.2
+
+- 新增 `packages/lucky/` 自建包：Lucky 3.5.0 aarch64 静态二进制 + procd 启动脚本 + UCI 默认配置
+- workflow 新增 **Vendor in-tree packages** 步骤（复制 `packages/*` 进上游源码树并清 `tmp/` 强制重扫），断言加 `CONFIG_PACKAGE_lucky`
+- config 增加 `CONFIG_PACKAGE_lucky=y`
+- NaiLink/daed 按用户要求**暂不集成**，原因记入「不做什么」
 
 ### v1.0.1
 
