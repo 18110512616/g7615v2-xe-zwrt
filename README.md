@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.2**
+- 版本：**v1.0.6**
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -17,21 +17,20 @@
 | `*-initramfs-mod.dtb` | 补丁后的 DTB，供核对 |
 | `SHA256SUMS.txt` | 全产物校验和 |
 
-固件内置：PassWall + Hysteria2、**Lucky 3.5.0**、fwupdate、ttyd、UPnP、WOL、DDNS-Cloudflare、DiskMan、openssh-sftp-server。
+固件内置：**dae 2.1.1（eBPF 透明代理 + 面板）**、**Lucky 3.5.0**、fwupdate、ttyd、DiskMan、openssh-sftp-server。
+不内置：PassWall（及其 xray/sing-box 隐式内核）、网络唤醒 WOL、UPnP、动态 DNS DDNS —— 见下方「为什么只有 dae」与 v1.0.6 记录。
 
 ## 用法
 
 1. 仓库 Actions → **Build G7615V2-XE ZWRT** → Run workflow
-2. 两个开关：
-   - `publish_release`：是否发 GitHub Release（默认 true）
-   - `with_passwall`：是否集成 PassWall + Hysteria2（默认 true）
+2. 只有一个开关 `publish_release`：是否发 GitHub Release（默认 true）
 3. 首次约 60~90 分钟，后续靠 ccache 约 15~25 分钟
 4. 产物在 Release 与 Actions Artifacts（保留 30 天）
 
 命令行同等操作：
 
 ```bash
-gh workflow run build.yml -f publish_release=true -f with_passwall=true
+gh workflow run build.yml -f publish_release=true
 ```
 
 ## 刷机
@@ -68,6 +67,64 @@ uci set lucky.main.enabled=0 && uci commit lucky && /etc/init.d/lucky stop   # �
 
 > 说明：上游 `gdy666/lucky` 的 tag 只到 **v3.5.0**，没有 3.8.x。若你记得的是别的项目版本号，告诉我具体来源，我按那个锁。
 
+## 内置 dae（透明代理）
+
+固件**内置 dae 2.1.1**。用的是 ZWRT 源码树里自带的那个包（`package/network/services/dae`，ImmortalWrt 维护版，注释里记着它替换掉了 1.0.0 的 DNS 连接泄漏：旧版缓存 DNS 转发器只有一个 conn 字段，并发查询会把前一个连接顶掉且永不关闭）。它跟你原来那套 daed 是同一个 eBPF 内核。
+
+包体全部在构建期从源码编出来，**不下载任何外部 apk**：
+
+| 包 | 作用 |
+|---|---|
+| `dae` | 主程序（Go 编译 + clang 生成 eBPF 程序） |
+| `dae-geoip` / `dae-geosite` | 把 `geoip.dat` / `geosite.dat` 指到 v2ray 数据包 |
+| `luci-app-dae` | 面板，依赖自动带上前三个，配一条就够 |
+
+`dae.config` 默认 **`enabled=0`**，刷完不会自动拉起空配置；需要先进面板配好订阅/节点再启用。
+
+### 为什么只有 dae，不再放 PassWall
+
+PassWall 的 `INCLUDE_*` 子选项在 `Config.in` 里对 aarch64 **默认 `y`**，只写 `CONFIG_PACKAGE_luci-app-passwall=y` 会连带把 `xray-core`、`sing-box`、`smartdns`、`geoview`、`v2ray-plugin`、`simple-obfs` 全部编进固件：
+
+| 隐式带入 | apk 体积 | 解包后约 |
+|---|---|---|
+| `xray-core` 26.11.9 | 10.46 MB | ~30 MB |
+| `sing-box` 1.13.21 | 14.89 MB | ~35 MB |
+| `smartdns` / `geoview` / `v2ray-plugin` / `simple-obfs` | 合计 ~1 MB | 数 MB |
+
+也就是说默认会多出 **60 MB 量级**的未压缩体积，两套代理内核与 dae 功能完全重叠；更麻烦的是 PassWall 走 nft/iptables redirect/tproxy，dae 走 eBPF `clsact`，两者同时接管同一张网卡会互相抢规则，实际只能启用一个，所以留着纯属占空间。
+
+A53 双核 + 512 MB 内存的平台，代理交给 eBPF 的 dae 最省 CPU，PassWall 整套在 v1.0.6 移除。网络唤醒 wol、UPnP、动态 DNS 同步移除：唤醒不靠固件，端口映射与 DDNS 交给主路由 / Lucky 承担。
+
+## 内核侧要求（已全部满足）
+
+上游注释写得很明确：`dae` 需要 `KERNEL_DEBUG_INFO_BTF` 和 `KERNEL_BPF_EVENTS`。前者 v1.0.3 显式打开，后者在 OpenWrt 里 `default y if KERNEL_DEBUG_INFO_BTF`，会自己跟上。
+
+| 能力 | 7615 现状 |
+|---|---|
+| `DEBUG_INFO_BTF` | v1.0.3 开了 `DEBUG_INFO_BTF=y` + `DEBUG_INFO_REDUCED=n` |
+| `BPF_EVENTS` / `KPROBES` | `KERNEL_BPF_EVENTS` 随 BTF 自动 `y`；config-7.3 里 `CONFIG_BPF_EVENTS=y` |
+| `BPF_SYSCALL` / `BPF_JIT` / `JIT_DEFAULT_ON` / `CGROUP_BPF` | config-7.3 本来 `y` |
+| `NET_SCH_INGRESS` / `NET_CLS_BPF` / `NET_ACT_BPF` / `NET_CLS_ACT` | `m` / `m` / `m` / `y`，对应 `kmod-sched-core`、`kmod-sched-bpf` |
+| `VETH` / `XDP_SOCKETS_DIAG` | `m`，对应 `kmod-veth`、`kmod-xdp-sockets-diag` |
+
+自检（刷完固件后）：
+
+```sh
+ls -l /sys/kernel/btf/vmlinux        # dae 的 BTF 硬门禁
+logread | grep -i dae
+uci show dae                          # 默认 enabled=0
+/etc/init.d/dae status
+```
+
+启用后确认 eBPF 是否真的挂上了：
+
+```sh
+tc filter show dev <网卡> ingress
+bpftool prog list 2>/dev/null | grep -i dae   # 若装了 bpftool
+```
+
+代价：dae 编译要 `golang/host` + `bpf-headers`（clang/llvm），**首次构建时间明显拉长**，之后靠 ccache 恢复。
+
 ## 关于 `-mod.itb`
 
 `scripts/fit_patch.py` 做的事：
@@ -97,12 +154,57 @@ uci set lucky.main.enabled=0 && uci commit lucky && /etc/init.d/lucky stop   # �
 ## 不做什么
 
 - 不集成 iStore（feed vendor 步骤容易在 defconfig 阶段被静默裁掉，换稳定性）
-- 暂不集成 NaiLink/daed：它的 eBPF 分流强依赖内核 BTF，而 ZWRT 目标内核 `CONFIG_DEBUG_INFO_BTF` 未开、NaiLink 现成的 `.btf` 也只针对 rockchip/x86 的 6.12 内核，强塞会让内核编译变重且大概率匹配不上。等要上的时候单独开 `DEBUG_INFO_REDUCED=n` + `DEBUG_INFO_BTF=y` 并跑一轮验证
+- 不集成 NaiLink/daed：改用源码树自带的 dae 2.1.1，构建期编译，既不用下载外部 apk，也不需要 NaiLink 那套按固件 identity 匹配的备用 BTF
 - 不打 FTTR V2 SerDes 测试补丁（`#275`/`#323` 是下联从猫的实验性改动，未稳定前不进基线）
 - 不改 DTS、不改内核、不动 PON 校准路径——电信 XE 与联通版共用同一板型定义，实测可引导
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.6
+
+- **移除 PassWall 整套**：config 删掉 `luci-app-passwall`、`_INCLUDE_Hysteria`、中文包与两条
+  Shadowsocks-Rust 排除项；workflow 删掉 `with_passwall` 输入、feeds 里的 passwall 存在性探测、
+  `Apply .config` 里的 sed 开关、passwall 正向断言、Release 说明里的 PassWall 行
+- **移除网络唤醒、UPnP、动态 DNS**：`luci-app-wol` + `luci-i18n-wol-zh-cn`、`luci-app-upnp` +
+  `luci-i18n-upnp-zh-cn`、`luci-app-ddns` + `ddns-scripts-cloudflare` + `luci-i18n-ddns-zh-cn`
+- 新增**反向断言**：上述包若变回 `=y` 直接报错（`luci-app-passwall` / `_INCLUDE_Hysteria` /
+  `luci-app-wol` / `luci-app-upnp` / `luci-app-ddns` / `ddns-scripts-cloudflare`）
+- manifest 阶段再查一遍是否仍有残留：`luci-app-passwall` / `luci-app-wol` / `etherwake` /
+  `luci-app-upnp` / `miniupnpd` / `luci-app-ddns` / `ddns-scripts-cloudflare`
+  （`miniupnpd` 用 `^名([ -])` 匹配，兼容 manifest 里的 `miniupnpd-nftables` 后缀写法）
+- manifest 正向检查换成 `luci-app-dae`、`luci-app-ttyd`（替下原来盯 passwall 的那条）
+- 至此代理只有一套：dae（eBPF），省掉 xray ~30 MB + sing-box ~35 MB 的隐式内核
+
+### v1.0.5
+
+- 撤掉 v1.0.4 的 NaiLink 内置方案：删除 workflow 的 apk 下载步骤与 **Apply repository overlay**、
+  删除 `files/etc/uci-defaults/99-nailink-preinstall`
+- 改为内置 ZWRT 源码树自带的 **dae 2.1.1**：`CONFIG_PACKAGE_dae` / `dae-geoip` / `dae-geosite` / `luci-app-dae`
+  （面板依赖自动带全前三个），构建期 Go + clang 编译，零外部下载
+- 补齐 dae 的内核依赖：`ca-bundle`、`kmod-sched-core`、`kmod-sched-bpf`、`kmod-veth`、
+  `kmod-xdp-sockets-diag`、`v2ray-geoip`、`v2ray-geosite`
+- workflow 断言换成 `dae` / `dae-geoip` / `luci-app-dae` / `kmod-sched-bpf` / `v2ray-geoip`
+- dae 默认 `enabled=0`，不随固件自启
+
+### v1.0.4（已由 v1.0.5 撤销，记录保留）
+
+- 内置 NaiLink 0.6.97：workflow 下载 `daed-router-0.6.97-aarch64_cortex-a53.apk` 与
+  `luci-app-daed-router-0.6.97.apk`（固定 sha256 校验），放进 rootfs `files/usr/share/nailink/`
+- 新增 `files/etc/uci-defaults/99-nailink-preinstall`：首启离线 `apk add`，apk 留在 squashfs 便于重装；
+  失败写日志并返回非 0，下次开机自动重试
+- 预装 daed 全部运行依赖（`kmod-sched-core`/`-bpf`/`kmod-veth`/`v2ray-geoip`/`v2ray-geosite` 等），
+  保证首启安装不联网
+- workflow 断言补 `kmod-sched-bpf`、`v2ray-geoip`、`v2ray-geosite`
+- workflow 新增 **Apply repository overlay** 步骤，把仓库根 `files/` 并进上游源码树
+
+### v1.0.3
+
+- 内核打开 BTF：`CONFIG_KERNEL_DEBUG_INFO_BTF=y` + `CONFIG_KERNEL_DEBUG_INFO_REDUCED=n`
+  （后者对非白名单 target 默认 `y`，不显式关掉会把 BTF 挡住），产物多出 `/sys/kernel/btf/vmlinux`，
+  满足 daed / NaiLink 的 eBPF CO-RE 前置
+- workflow 断言加 `CONFIG_KERNEL_DEBUG_INFO_BTF`，配置没生效时构建早期就失败
+- 当时未内置 NaiLink，需单独装 `aarch64_cortex-a53` apk（v1.0.4 已改为内置）
 
 ### v1.0.2
 
