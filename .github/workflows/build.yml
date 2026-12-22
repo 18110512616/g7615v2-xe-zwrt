@@ -95,6 +95,24 @@ jobs:
           rm -rf zwrt/dl/go-mod-cache
           echo "dl 条目: $(ls zwrt/dl 2>/dev/null | wc -l)"
 
+      - name: Update & install feeds
+        working-directory: zwrt
+        run: |
+          # 关键：luci-app-*、curl、ttyd 这些都来自 feed。不装 feed 直接 defconfig，
+          # 会看到 "has a dependency on 'luci', which does not exist"，所有 luci-app-* 被静默裁成 n
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          echo "===== feeds 源 ====="
+          cat feeds.conf.default
+          echo "===== feeds 目录 ====="
+          ls feeds/
+          test -d feeds/luci || { echo "::error::luci feed 缺失"; exit 1; }
+          echo "===== 已注册的 package/feeds ====="
+          ls package/feeds/
+          # passwall 来自上游 luci 源，单独确认可被解析
+          test -d package/feeds/luci/luci-app-passwall || test -d package/feeds/*/luci-app-passwall \
+            || echo "::warning::luci-app-passwall 未在 feeds 中注册，将在 config 断言处失败"
+
       - name: Apply .config
         env:
           WITH_PASSWALL: ${{ inputs.with_passwall || 'true' }}
