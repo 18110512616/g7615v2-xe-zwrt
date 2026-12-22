@@ -1,0 +1,219 @@
+name: Build G7615V2-XE ZWRT
+
+# ZTE ZXHN G7615V2-XE（电信版）ZWRT 固件云编译
+# 用法：Actions → Build G7615V2-XE ZWRT → Run workflow
+# 首次约 60~90 分钟（建 ccache），后续约 15~25 分钟
+# 产物：squashfs-sysupgrade.bin / initramfs.itb / initramfs-mod.itb / fdt-1.dtb
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "发布 GitHub Release"
+        required: false
+        default: "true"
+      with_passwall:
+        description: "集成 PassWall + Hysteria2"
+        required: false
+        default: "true"
+  # 想每周自动跟上游快照就放开下面两行
+  # schedule:
+  #   - cron: "0 19 * * 0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      CCACHE_COMPILERCHECK: content
+      CCACHE_SLOPPINESS: file_macro,locale,time_macros
+      CCACHE_MAXSIZE: 4G
+      GOPROXY: https://proxy.golang.org,https://goproxy.cn,direct
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost /opt/hostedtoolcache
+          sudo apt-get clean
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          # runner 镜像预装的微软第三方源 InRelease 偶发 403，会让整条 apt-get update 失败
+          MS_LISTS=$(grep -rl 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null || true)
+          if [ -n "$MS_LISTS" ]; then sudo rm -f $MS_LISTS; echo "removed: $MS_LISTS"; fi
+          sudo apt-get update -y || { sleep 10; sudo apt-get update -y; }
+          sudo apt-get install -y \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext \
+            gcc-multilib g++-multilib git gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev \
+            libssl-dev libtool libyaml-dev lld llvm ninja-build p7zip p7zip-full patch \
+            pkgconf python3 python3-pip python3-ply python3-docutils python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time \
+            uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd
+
+      - name: Clone fxfall/ZWRT (next)
+        id: zwrt
+        run: |
+          git clone --depth=1 -b next https://github.com/fxfall/ZWRT.git zwrt
+          SHA=$(git -C zwrt rev-parse --short HEAD)
+          FULL=$(git -C zwrt rev-parse HEAD)
+          DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "full=${FULL}" >> "$GITHUB_OUTPUT"
+          echo "date=${DATE}" >> "$GITHUB_OUTPUT"
+          echo "tag=g7615v2xe-${DATE}-${SHA}-r${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "上游 commit: ${FULL}"
+
+      # 必须在 clone 之后恢复缓存：zwrt/ 非空会让 git clone 失败
+      - name: Restore ccache & dl
+        uses: actions/cache@v4
+        with:
+          path: |
+            zwrt/.ccache
+            zwrt/dl
+          key: zwrt-ccache-${{ hashFiles('configs/**', 'scripts/**') }}-${{ github.run_id }}
+          restore-keys: |
+            zwrt-ccache-${{ hashFiles('configs/**', 'scripts/**') }}-
+            zwrt-ccache-
+
+      - name: Purge Go module cache
+        run: |
+          # 半截的 go-mod-cache 会让 hysteria/sing-box 编译报模块子包缺失，每次清空换确定性
+          rm -rf zwrt/dl/go-mod-cache
+          echo "dl 条目: $(ls zwrt/dl 2>/dev/null | wc -l)"
+
+      - name: Apply .config
+        env:
+          WITH_PASSWALL: ${{ inputs.with_passwall || 'true' }}
+        run: |
+          cp configs/g7615v2-xe.config zwrt/.config
+          # ccache 兜底，防 defconfig 清掉
+          printf '\nCONFIG_DEVEL=y\nCONFIG_CCACHE=y\n' >> zwrt/.config
+          if [ "${WITH_PASSWALL}" != "true" ]; then
+            sed -i 's/^CONFIG_PACKAGE_luci-app-passwall.*$/# &/' zwrt/.config
+          fi
+          cd zwrt
+          # defconfig 会复用 tmp/ 里的旧元数据，清掉强制全量重扫
+          rm -rf tmp
+          make defconfig || true
+          echo "===== 关键选项断言 ====="
+          missing=0
+          for opt in \
+            CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615v2 \
+            CONFIG_TARGET_ROOTFS_INITRAMFS \
+            CONFIG_TARGET_ROOTFS_SQUASHFS \
+            CONFIG_CCACHE \
+            CONFIG_PACKAGE_luci-app-fwupdate \
+            CONFIG_PACKAGE_luci-app-ttyd \
+            CONFIG_PACKAGE_openssh-sftp-server ; do
+            if grep -q "^${opt}=y$" .config; then echo "OK      ${opt}"; else echo "::error::${opt} 未生效"; missing=1; fi
+          done
+          if [ "${WITH_PASSWALL}" = "true" ]; then
+            for opt in CONFIG_PACKAGE_luci-app-passwall CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Hysteria; do
+              if grep -q "^${opt}=y$" .config; then echo "OK      ${opt}"; else echo "::error::${opt} 未生效"; missing=1; fi
+            done
+          fi
+          exit ${missing}
+
+      - name: Download sources
+        working-directory: zwrt
+        run: |
+          make download -j$(nproc) || make download -j1
+          # 清掉下载失败留下的空/极小残片（下次会重下）
+          find dl -size -1024c -type f -delete
+
+      - name: Build firmware
+        working-directory: zwrt
+        run: |
+          CCACHE_DIR="$PWD/.ccache" ccache -z || true
+          make -j$(nproc) || make -j1 V=s
+          echo "===== ccache 统计 ====="
+          CCACHE_DIR="$PWD/.ccache" ccache -s || true
+
+      - name: Collect artifacts
+        id: collect
+        run: |
+          mkdir -p release
+          find zwrt/bin/targets/zte/zx279133 -maxdepth 1 -type f -exec cp -v {} release/ \;
+          ls -lh release/
+          ITB=$(ls release/*initramfs*.itb 2>/dev/null | grep -v -- '-mod' | head -1)
+          SYS=$(ls release/*sysupgrade*.bin | head -1)
+          echo "itb=${ITB}" >> "$GITHUB_OUTPUT"
+          echo "sys=${SYS}" >> "$GITHUB_OUTPUT"
+          if [ -z "${ITB}" ] || [ -z "${SYS}" ]; then echo "::error::缺少 initramfs 或 sysupgrade 产物"; exit 1; fi
+          MF=$(ls zwrt/bin/targets/zte/zx279133/*.manifest | head -1)
+          for p in zte-fttrd luci-app-zte-fttr kmod-mt7915e luci-app-passwall luci-app-fwupdate; do
+            grep -q "^${p} " "$MF" && echo "manifest: ${p} 在固件内" || echo "::warning::manifest: ${p} 不在固件内"
+          done
+
+      - name: Patch initramfs into writable memory build
+        run: |
+          ITB="${{ steps.collect.outputs.itb }}"
+          DST="${ITB%.itb}-mod.itb"
+          python3 scripts/fit_patch.py "$ITB" "$DST"
+          # 自检：补丁后的镜像所有子镜像 hash 必须通过
+          python3 scripts/fit_patch.py --check "$DST"
+          ls -l "$DST" "${DST%.itb}.dtb"
+
+      - name: Write SHA256SUMS
+        run: |
+          cd release
+          sha256sum *.itb *.bin *.dtb > SHA256SUMS.txt 2>/dev/null || true
+          # 上游 .manifest / buildinfo 也一并带上
+          sha256sum *.manifest *.json *.buildinfo >> SHA256SUMS.txt 2>/dev/null || true
+          cat SHA256SUMS.txt
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: g7615v2xe-${{ steps.zwrt.outputs.sha }}
+          path: release/
+          retention-days: 30
+
+      - name: Publish Release
+        if: ${{ inputs.publish_release != 'false' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.zwrt.outputs.tag }}
+          name: "G7615V2-XE ZWRT ${{ steps.zwrt.outputs.date }} (${{ steps.zwrt.outputs.sha }})"
+          body: |
+            ### ZTE ZXHN G7615V2-XE（电信版）ZWRT 固件
+
+            - 上游：`fxfall/ZWRT@next` (`${{ steps.zwrt.outputs.full }}`)
+            - 配置：`configs/g7615v2-xe.config`
+            - 板型：`zte_g7615v2`（vid=77，256M SPI-NAND，kernel 16m@0x1700000 + ubi 216m@0x2700000）
+            - PassWall + Hysteria2：${{ inputs.with_passwall == 'false' && '未集成' || '已集成' }}
+
+            ### 产物说明
+
+            | 文件 | 用途 |
+            |---|---|
+            | `*-squashfs-sysupgrade.bin` | 正式固件，内存版里 `/tmp` 上传后执行 `sysupgrade` |
+            | `*-initramfs.itb` | 原版内存引导，只读保护未放开 |
+            | `*-initramfs-mod.itb` | **电信版首刷必用**：放开内存版分区只读，才能写 env_B 进 mtd0 |
+            | `*-initramfs-mod.dtb` | 补丁后 DTB，供核对 |
+
+            ### 刷机顺序（详版见仓库 docs/FLASH-XE.md）
+
+            1. 原厂后台开 telnet → 备份全分区（第 5 节，**没备份完不要动手**）
+            2. U-Boot 走 TFTP 引导 `*-initramfs-mod.itb`
+            3. 内存版里写 `env_B`（`flash_erase 0x280000` + `nand_p write`，**只用 0x280000 这一块**）
+            4. `sysupgrade -n` 写入 `*-squashfs-sysupgrade.bin`
+            5. 重启后配 LOID 认证
+
+            > 红线：擦写 mtd0 除 `0x280000` 外的任何块 = 签名校验失败变砖；擦写 `parameter tags` / `wlan` / `usercfg` = 光与无线校准丢失；擦写 `0xff00000` 起 1MiB = 坏块表丢失。
+          files: release/*
+          fail_on_unmatched_files: false
