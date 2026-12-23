@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.8**
+- 版本：**v1.0.9**
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -22,7 +22,7 @@
 
 ## 用法
 
-1. 仓库 Actions → **Build G7615V2-XE ZWRT** → Run workflow
+1. 仓库 Actions → **Build G7615V2-XE ZWRT** → Run workflow（手动触发会强制编译，不管上游有没有变化）
 2. 只有一个开关 `publish_release`：是否发 GitHub Release（默认 true）
 3. 首次约 60~90 分钟，后续靠 ccache 约 15~25 分钟
 4. 产物在 Release 与 Actions Artifacts（保留 30 天）
@@ -32,6 +32,17 @@
 ```bash
 gh workflow run build.yml -f publish_release=true
 ```
+
+### 自动跟随上游
+
+workflow 已开启 GitHub Actions 定时任务，每 **1 小时**检查一次 `fxfall/ZWRT@next` HEAD：
+
+- 把上游最新 commit 与**最新 Release tag 里的上游短 SHA** 对比；
+- 上游有新提交：自动跑完整构建并发布 Release；
+- 没有新提交：只跑 `check` job（几秒钟），跳过编译，不产生新 Release；
+- `concurrency` 设为 `cancel-in-progress: false`：同一时间只跑一个构建，新调度排队，不会把正在进行的首刷/增量构建杀掉；
+- 手动 `Run workflow` 不受对比逻辑限制，始终强制编译；
+- GitHub 的 `schedule` 可能有几分钟到几十分钟的调度延迟，属平台正常行为。
 
 ## 刷机
 
@@ -160,6 +171,15 @@ bpftool prog list 2>/dev/null | grep -i dae   # 若装了 bpftool
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.9
+
+- 开启自动跟随上游：workflow 增加 `schedule`（每小时整点）；新增 `check` job，用
+  `git ls-remote` 读取 `fxfall/ZWRT@next` HEAD，并与最新 Release tag 中的上游短 SHA 比对，
+  有新提交才自动构建并发布 Release，无变化时只跑校验、跳过编译
+- 手动 `workflow_dispatch` 保持原有强制编译行为
+- `concurrency` 的 `cancel-in-progress` 由 `true` 改为 `false`：构建排队不打断，
+  避免上游连续提交或首刷 60~90 分钟期间被新调度取消
 
 ### v1.0.8
 

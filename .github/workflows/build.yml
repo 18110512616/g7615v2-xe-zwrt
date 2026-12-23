@@ -1,7 +1,8 @@
 name: Build G7615V2-XE ZWRT
 
 # ZTE ZXHN G7615V2-XE（电信版）ZWRT 固件云编译
-# 用法：Actions → Build G7615V2-XE ZWRT → Run workflow
+# 自动跟随上游：每小时检查 fxfall/ZWRT@next，有新提交就自动编译并发布 Release
+# 手动触发：Actions → Build G7615V2-XE ZWRT → Run workflow（无论上游是否有变化都强制编译）
 # 首次约 60~90 分钟（建 ccache），后续约 15~25 分钟
 # 产物：squashfs-sysupgrade.bin / initramfs.itb / initramfs-mod.itb / fdt-1.dtb
 
@@ -12,19 +13,57 @@ on:
         description: "发布 GitHub Release"
         required: false
         default: "true"
-  # 想每周自动跟上游快照就放开下面两行
-  # schedule:
-  #   - cron: "0 19 * * 0"
+  schedule:
+    # 每小时检查一次上游 next HEAD；无新提交时只跑 check job，不编译
+    - cron: "0 * * * *"
 
 permissions:
   contents: write
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  # 不取消进行中的构建：首刷可能 60~90 分钟，新调度排队等当前构建结束后再判断是否真的有新提交
+  cancel-in-progress: false
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.upstream.outputs.changed }}
+      sha: ${{ steps.upstream.outputs.sha }}
+    steps:
+      - name: Compare upstream fxfall/ZWRT@next with latest release
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SHA=$(git ls-remote https://github.com/fxfall/ZWRT.git refs/heads/next | awk '{print $1}')
+          if [ -z "$SHA" ]; then
+            echo "::error::无法读取 fxfall/ZWRT next HEAD"
+            exit 1
+          fi
+          SHORT=$(printf '%s' "$SHA" | cut -c1-7)
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "上游 fxfall/ZWRT@next HEAD: $SHA"
+          LATEST_TAG=$(curl -fsSL \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/latest" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tag_name",""))' 2>/dev/null || true)
+          echo "最新 Release tag: ${LATEST_TAG:-<无>}"
+          if [ -n "$LATEST_TAG" ] && [[ "$LATEST_TAG" == *"-$SHORT-"* ]]; then
+            echo "最新 Release 已包含该上游 commit，跳过编译"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "上游有未编译的新提交，自动触发编译"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: check
+    if: ${{ github.event_name == 'workflow_dispatch' || needs.check.outputs.changed == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
