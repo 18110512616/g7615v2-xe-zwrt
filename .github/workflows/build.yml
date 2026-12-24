@@ -112,6 +112,23 @@ jobs:
           echo "tag=g7615v2xe-${DATE}-${SHA}-r${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "上游 commit: ${FULL}"
 
+      - name: Set firmware revision & fwupdate source
+        run: |
+          # DISTRIB_REVISION = r<构建号>-<本仓库短 SHA>：scripts/getver.sh 优先读 zwrt/version，
+          # fwupdate 靠这个 revision（以及同名镜像）判断「当前 / 有新版本」
+          SHA7=$(printf '%s' "${GITHUB_SHA}" | cut -c1-7)
+          REV="r${GITHUB_RUN_NUMBER}-${SHA7}"
+          echo "$REV" > zwrt/version
+          GOT=$(cd zwrt && bash scripts/getver.sh)
+          [ "$GOT" = "$REV" ] \
+            && echo "OK      REVISION=$GOT" \
+            || { echo "::error::getver 返回 '$GOT'，期望 '$REV'"; exit 1; }
+          # 首启把「状态 → 固件更新」的检查源从上游默认的 cnjn/immortalwrt 改成本仓库
+          install -d zwrt/package/base-files/files/etc/uci-defaults
+          install -m 0755 board/96-fwupdate-repo \
+            zwrt/package/base-files/files/etc/uci-defaults/96-fwupdate-repo
+          ls -l zwrt/package/base-files/files/etc/uci-defaults/96-fwupdate-repo
+
       - name: Patch board DTS (panel LED mapping)
         run: |
           # 上游 zx279133-zte-g7615v2.dts 的面板灯定义与真机不符（逐盏实测）：
@@ -268,6 +285,15 @@ jobs:
           echo "itb=${ITB}" >> "$GITHUB_OUTPUT"
           echo "sys=${SYS}" >> "$GITHUB_OUTPUT"
           if [ -z "${ITB}" ] || [ -z "${SYS}" ]; then echo "::error::缺少 initramfs 或 sysupgrade 产物"; exit 1; fi
+          # 给内置的 fwupdate 再放一份「可被识别」的镜像：
+          # 它只认资产名匹配 -r<数字>-<短SHA>.bin 且带 sha256 摘要的资产
+          SHA7=$(printf '%s' "${GITHUB_SHA}" | cut -c1-7)
+          FWUP_IMG="zwrt-zte-zx279133-zte_g7615v2-r${GITHUB_RUN_NUMBER}-${SHA7}.bin"
+          echo "${FWUP_IMG}" | grep -qE -- '-r[0-9]+-[0-9a-f]+\.bin$' \
+            && echo "OK      fwupdate 镜像名 ${FWUP_IMG}" \
+            || { echo "::error::fwupdate 镜像名不符合 fwupdate 的识别规则：${FWUP_IMG}"; exit 1; }
+          cp -v "${SYS}" "release/${FWUP_IMG}"
+          echo "fwimg=${FWUP_IMG}" >> "$GITHUB_OUTPUT"
           MF=$(ls zwrt/bin/targets/zte/zx279133/*.manifest | head -1)
           for p in zte-fttrd luci-app-zte-fttr kmod-mt7915e luci-app-fwupdate luci-app-passwall luci-i18n-passwall-zh-cn xray-core luci-app-lucky luci-app-ttyd; do
             grep -q "^${p} " "$MF" && echo "manifest: ${p} 在固件内" || echo "::warning::manifest: ${p} 不在固件内"
@@ -335,6 +361,7 @@ jobs:
             ### ZTE ZXHN G7615V2-XE（电信版）ZWRT 固件
 
             - 上游：`fxfall/ZWRT@next` (`${{ steps.zwrt.outputs.full }}`)
+            - 版本号：`r${{ github.run_number }}-` + 本仓库短 SHA（写入 `DISTRIB_REVISION`；内置「状态 → 固件更新」据此判断新版本，检查源已指向本仓库，不再检查上游默认的 `cnjn/immortalwrt`）
             - 配置：`configs/g7615v2-xe.config`
             - 板型：`zte_g7615v2`（vid=77，256M SPI-NAND，kernel 16m@0x1700000 + ubi 216m@0x2700000）
             - 代理：内置 `PassWall`（LuCI 面板 + `xray-core` 核心，支持 reality/vless/vmess/trojan 等）+ `v2ray-geoip`/`v2ray-geosite` 规则库
@@ -349,6 +376,7 @@ jobs:
             | `*-initramfs.itb` | 原版内存引导，只读保护未放开 |
             | `*-initramfs-mod.itb` | **电信版首刷必用**：放开内存版分区只读，才能写 env_B 进 mtd0 |
             | `*-initramfs-mod.dtb` | 补丁后 DTB，供核对 |
+            | `*-r<构建号>-<短SHA>.bin` | 与 `squashfs-sysupgrade.bin` 同一份镜像，仅重命名：内置 fwupdate 只认这种命名的资产 |
 
             ### 刷机顺序（详版见仓库 docs/FLASH-XE.md）
 

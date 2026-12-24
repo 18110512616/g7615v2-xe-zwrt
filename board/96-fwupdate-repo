@@ -1,0 +1,20 @@
+#!/bin/sh
+# 把 LuCI「状态 → 固件更新」的检查目标改成本仓库
+#
+# 上游 ZWRT 的 /etc/config/fwupdate 默认是 repo='cnjn/immortalwrt'，
+# 那个仓库的 Release 里挂的是 sr1010 等其他机型的镜像（点「安装」会刷错固件）。
+# 本固件的镜像发布在 18110512616/g7615v2-xe-zwrt，资产名带 r<构建号>-<短SHA>
+# 与 fwupdate 的识别规则匹配，因此把检查源指过来。
+#
+# 只在上游默认值（cnjn/immortalwrt 或空）时才改，用户自己改过就不动。
+
+cur="$(uci -q get fwupdate.main.repo)"
+
+if [ -z "$cur" ] || [ "$cur" = "cnjn/immortalwrt" ]; then
+	uci -q set fwupdate.main.repo='18110512616/g7615v2-xe-zwrt'
+	uci -q set fwupdate.main.auto_check='1'
+	uci -q commit fwupdate
+	logger -t fwupdate "固件更新源改为 18110512616/g7615v2-xe-zwrt（原：${cur:-空}）"
+fi
+
+exit 0

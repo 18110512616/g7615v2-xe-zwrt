@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.12**
+- 版本：**v1.0.13**
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -17,7 +17,7 @@
 | `*-initramfs-mod.dtb` | 补丁后的 DTB，供核对 |
 | `SHA256SUMS.txt` | 全产物校验和 |
 
-固件内置：**PassWall（LuCI 面板 + `xray-core` 核心 + `v2ray-geoip`/`v2ray-geosite` 规则库）**、**Lucky 3.5.0（含官方 LuCI 面板：服务 → Lucky）**、fwupdate、ttyd、DiskMan、openssh-sftp-server。
+固件内置：**PassWall（LuCI 面板 + `xray-core` 核心 + `v2ray-geoip`/`v2ray-geosite` 规则库）**、**Lucky 3.5.0（含官方 LuCI 面板：服务 → Lucky）**、fwupdate（更新源已指向本仓库，见下）、ttyd、DiskMan、openssh-sftp-server。
 不内置：`dae`（eBPF，v1.0.10 起整套替换为 PassWall）、`sing-box` 等其他代理内核、网络唤醒 WOL、UPnP、动态 DNS DDNS — 见下方「内置 PassWall」与 v1.0.10 / v1.0.6 记录。
 
 ## 用法
@@ -136,6 +136,20 @@ logread | grep -i passwall
 
 网络唤醒 wol、UPnP、动态 DNS 依旧不在固件内：唤醒不靠固件，端口映射与 DDNS 交给主路由 / Lucky 承担。
 
+## 固件更新（LuCI「状态 → 固件更新」）
+
+上游 ZWRT 的 `fwupdate` 默认去查 **`cnjn/immortalwrt`** 的 Release——那是别人的仓库，挂的镜像是 SR1010 等别的机型，点「安装」会刷错固件。本仓库改成查自己：
+
+- 首启由 `board/96-fwupdate-repo`（装到 `/etc/uci-defaults/96-fwupdate-repo`）把 `fwupdate.main.repo` 从 `cnjn/immortalwrt` 改写成 `18110512616/g7615v2-xe-zwrt`；用户自己改过就不动
+- 版本号格式对齐 `fwupdate` 的正则 `r<数字>-<短SHA>`：构建时把 `r<构建号>-<本仓库短SHA>` 写进 `zwrt/version`（`scripts/getver.sh` 优先读它），于是 `DISTRIB_REVISION` 就是自己的版本号
+- Release 里额外放一份同内容镜像 `zwrt-zte-zx279133-zte_g7615v2-r<构建号>-<短SHA>.bin`：`fwupdate` 只认这种命名 + 带 `sha256` 摘要的资产，普通 `*-squashfs-sysupgrade.bin` 它看不见
+- 判断逻辑：镜像构建号大于当前 → 提示有新版本；相等且 SHA 相同 → 显示当前；相等但 SHA 不同 → 显示「不同版本」
+
+```sh
+uci show fwupdate                       # 确认 repo 已指向本仓库
+/usr/sbin/fwupdate check; /usr/sbin/fwupdate status
+```
+
 ## 面板指示灯
 
 面板共 **13 盏**（按丝印从左到右：电源、光纤接入、光信号、宽带、光下联、2.5G口、iTV、千兆口3、千兆口4、电话、无线、WPS、存储）。我逐盏点亮核对过一遍（真机 G7615V2-XE，把灯全灭后一次只点一盏，看物理丝印亮哪个）。上游 `zx279133-zte-g7615v2.dts` 有四类问题：**两盏接反**、**一盏线号差一位**、**两盏名字和丝印不符**、**一盏（光纤接入）由 PWM 驱动却没声明**。构建期由 `scripts/patch_dts_leds.py` 原地修掉：
@@ -208,6 +222,19 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.13
+
+- **「固件更新」检查源从上游默认的 `cnjn/immortalwrt` 改成本仓库**
+  现象：LuCI 提示「新固件已发布 r38045-5996412461」，更新说明是 lxc 抢 wan 口 LED、rtp2httpd、flowproxy、dae udp 这些内容；
+  查 `/etc/config/fwupdate` 发现 `repo='cnjn/immortalwrt'`，它对 `releases/latest` 取的镜像是 `sr1010-owrt-r38045-5996412461.bin`
+  —— 别的机型的固件，点「查看并安装」会刷错
+- 新增 `board/96-fwupdate-repo`：首启把 `fwupdate.main.repo` 改成 `18110512616/g7615v2-xe-zwrt`（只在还是上游默认值时改）
+- **版本号改成自己的 `r<构建号>-<短SHA>`**：构建时写 `zwrt/version`（`scripts/getver.sh` 优先读该文件），
+  于是 `/etc/openwrt_release` 的 `DISTRIB_REVISION` 不再是上游的 `r0-a73ee05`；CI 里跑一遍 `getver.sh` 断言一致
+- **Release 增加一份可被 fwupdate 识别的镜像**：`zwrt-zte-zx279133-zte_g7615v2-r<构建号>-<短SHA>.bin`
+  （`fwupdate` 只认 `…-r<数字>-<十六进制>.bin` 且资产要带 `sha256:` 摘要），CI 里用正则断言命名合规
+- README 新增「固件更新」章节，发布说明里写明版本号与这个重命名镜像
 
 ### v1.0.12
 

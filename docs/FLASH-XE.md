@@ -715,7 +715,7 @@ ls /etc/init.d/passwall /etc/config/passwall /etc/init.d/lucky
 不会，校准在 `wlan` 分区（mtd4），流程未动它。ZWRT 启动时 `mt7915e` 先打印 `eeprom load fail`，随后 `zte-wlan-caldata` 从 mtd3(wlan) 的 JFFS2 caldata 提取 4K EEPROM 即正常；这是正常日志顺序。
 
 **Q9：这个固件里有什么？**
-内置 PassWall（LuCI 面板 + xray-core 核心 + v2ray-geoip/geosite 规则库）、Lucky 3.5.0、fwupdate、ttyd、DiskMan、openssh-sftp-server、中文 LuCI；不内置 dae / sing-box / WOL / UPnP / DDNS。详见仓库 README。
+内置 PassWall（LuCI 面板 + xray-core 核心 + v2ray-geoip/geosite 规则库）、Lucky 3.5.0、fwupdate（更新源已指向 `18110512616/g7615v2-xe-zwrt`，不再查上游默认的 `cnjn/immortalwrt`）、ttyd、DiskMan、openssh-sftp-server、中文 LuCI；不内置 dae / sing-box / WOL / UPnP / DDNS。详见仓库 README。
 
 **Q10：系统默认密码是什么？**
 ZWRT 默认 root 空密码（SSH 免密）；**刷完第一件事 `passwd` 设置密码**，别把管理口暴露到公网。
