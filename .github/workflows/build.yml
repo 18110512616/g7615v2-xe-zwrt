@@ -312,29 +312,11 @@ jobs:
           # 自检：补丁后的镜像所有子镜像 hash 必须通过
           python3 scripts/fit_patch.py --check "$DST"
           ls -l "$DST" "${DST%.itb}.dtb"
-          # 断言：打出来的 DTB 里电源灯必须是 gpio1 6、无线灯必须是 gpio1 13
+          # 断言：打出来的 DTB 里面板灯必须符合真机实测映射。
+          # 直接解析 FDT 结构块（复用 fit_patch 的解析器），不依赖 dtc 反编译文本——
+          # FDT 不保留源码 label，原先按 `led_power: led-power` 文本匹配会永远落空误判。
           DTB="${DST%.itb}.dtb"
-          dtc -I dtb -O dts -o /tmp/final.dts "$DTB" 2>/dev/null
-          awk '/led_power: led-power/,/};/' /tmp/final.dts | grep -q '0x06' \
-            && echo "OK      led-power = gpio1 6（电源灯）" \
-            || { echo "::error::DTB 中 led-power 未修正为 gpio1 6"; exit 1; }
-          awk '/led-wlan/,/};/' /tmp/final.dts | grep -q '0x0d' \
-            && echo "OK      led-wlan = gpio1 13（无线灯）" \
-            || { echo "::error::DTB 中 led-wlan 未修正为 gpio1 13"; exit 1; }
-          awk '/led-wps/,/};/' /tmp/final.dts | grep -q '0x06' \
-            && echo "OK      led-wps = gpio0 6（WPS 灯）" \
-            || { echo "::error::DTB 中 led-wps 未修正为 gpio0 6"; exit 1; }
-          for st in power wlan internet storage wps fiber; do
-            grep -q "function = \"$st\"" /tmp/final.dts \
-              && echo "OK      dtb function=$st" \
-              || { echo "::error::DTB 中缺少 LED function=$st"; exit 1; }
-          done
-          grep -q 'compatible = "pwm-leds"' /tmp/final.dts \
-            && echo "OK      dtb pwm-leds（光纤接入灯）" \
-            || { echo "::error::DTB 中缺少 pwm-leds 节点"; exit 1; }
-          grep -q 'function = "fttr"' /tmp/final.dts \
-            && { echo "::error::DTB 中不应出现 fttr 灯（硬件直连不可控）"; exit 1; } \
-            || echo "OK      dtb 未声明 fttr 灯"
+          python3 scripts/check_dtb_leds.py "$DTB"
 
       - name: Write SHA256SUMS
         run: |

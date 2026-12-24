@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.13**
+- 版本：**v1.0.14**
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -176,7 +176,7 @@ uci show fwupdate                       # 确认 repo 已指向本仓库
 - 第 2 盏「光纤接入」不归 `gpio-leds` 管，而是挂在 **PWM** 上：把 4 路 PWM 逐个打开，只有 `pwmchip0/pwm3` 能点亮它（占空比 0% 灭、100% 亮，1 kHz 肉眼不闪）。上游 dts 完全没声明这盏，所以补一个 `pwm-leds` 节点接管；PWM 通道 1 是 CPU 调压（`cpu_regulator`），不能碰
 - 第 5 盏「光下联」软件确实点不亮：全部 `green:*` / `red:*` / `mt76-*` 的 `brightness` 写 0 时它仍常亮；再把 `gpiochip0/2/3/4/5` 上所有可导出的空闲脚逐组拉低、4 路 PWM 也逐个试过，都不亮 → 由 FTTR 芯片硬件直连驱动，固件无法声明
 - `lan1` 不能改名：上游 `01_leds` 和 `99-zte-leds-sync` 靠 `*:lan1` 找设备做 netdev 绑定，改了名 2.5G 口的灯就不跟链路走了
-- CI 两头都断言：打补丁后检查 dts 里的 `function = "internet"/"storage"`、`led-wps` 的 `gpio0 6`、`pwm-leds` 与 `pwms = <&pwm 3 1000000 0>`，并确认内核 `config-7.3` 已打开 `CONFIG_LEDS_PWM=y`；出包后再把 `-mod.dtb` 反编译回来，校验 `led-power=gpio1 6`、`led-wlan=gpio1 13`、`led-wps=gpio0 6`、六个 function 名（含 `fiber`）与 `pwm-leds` 节点，并反向断言没有凭空声明的 `fttr` 灯，任何一条不符直接编译失败
+- CI 两头都断言：打补丁后检查 dts 里的 `function = "internet"/"storage"`、`led-wps` 的 `gpio0 6`、`pwm-leds` 与 `pwms = <&pwm 3 1000000 0>`，并确认内核 `config-7.3` 已打开 `CONFIG_LEDS_PWM=y`；出包后由 `scripts/check_dtb_leds.py` 直接解析 `-mod.dtb` 的 FDT 结构块（复用 `fit_patch` 解析器），校验 `led-power=gpio1 6`、`led-wlan=gpio1 13`、`led-wps=gpio0 6`、六个 function 名（含 `fiber`）与 `pwm-leds` 节点，并反向断言没有凭空声明的 `fttr` 灯，任何一条不符直接编译失败。之所以不 `dtc` 反编译成文本再 grep：FDT 不保留源码 label（如 `led_power:`），反编译后节点只剩 `led-power`，按 label 文本匹配会永远落空误判
 
 现场临时核对（不用重刷也行）：
 
@@ -200,6 +200,7 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 只改**内存版**；flash 里正式系统的 DTB 保持只读，更安全
 - `read-only` 出现次数必须恰好 1，否则直接失败退出（上游 DTB 改结构时不会静默产出坏包）
 - `--check <file.itb>` 可单独校验任意 FIT 的所有子镜像 hash
+- `scripts/check_dtb_leds.py <xxx.dtb>`：直接解析 FDT 校验面板灯 GPIO/function，CI 出包后用它代替 `dtc` 反编译文本匹配
 
 本脚本产出与上述实测仓库的 `-mod.itb` **逐字节一致**（同一原版镜像，md5 均为 `1d72d1d78712921dd7709f7314fad510`）。
 
@@ -222,6 +223,10 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.14
+
+- **修复 CI DTB 灯位断言误判**：出包后原先用 `dtc` 把 `-mod.dtb` 反编译成文本、再按 `led_power: led-power` 这类源码 label 做 awk/grep 匹配；但编译进 FDT 后**不保留源码 label**，节点只剩 `led-power`，导致规则永远命中空文本、把本已正确的灯位误判成失败而中断编译。改为 `scripts/check_dtb_leds.py` 直接解析 FDT 结构块（复用 `fit_patch` 解析器），按节点名读 `gpios` 单元格与 `function` 字符串校验；本次只改 CI 校验逻辑，固件内容不变
 
 ### v1.0.13
 
