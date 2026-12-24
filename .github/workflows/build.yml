@@ -112,6 +112,26 @@ jobs:
           echo "tag=g7615v2xe-${DATE}-${SHA}-r${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "上游 commit: ${FULL}"
 
+      - name: Patch board DTS (panel LED mapping)
+        run: |
+          # 上游 zx279133-zte-g7615v2.dts 的面板灯定义有三处与真机不符（逐盏实测）：
+          #   1) 「电源」与「无线」写反：真机 gpio1 6 = 电源、gpio1 13 = 无线
+          #   2) WPS 线号差一位：上游 gpio0 5 点不亮，真机 WPS = gpio0 6（GPIO 518）
+          #   3) pon / usb 名字与丝印不符：面板写「宽带」「存储」
+          # 另有两盏（光纤接入 / 光下联）由硬件驱动，dts 不声明
+          DTS=zwrt/target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-g7615v2.dts
+          test -f "$DTS" || { echo "::error::找不到 $DTS"; exit 1; }
+          python3 scripts/patch_dts_leds.py "$DTS"
+          grep -n -A 4 'led_power: led-power' "$DTS"
+          grep -n -A 5 'led-wlan {' "$DTS"
+          grep -n -A 4 'led-wps {' "$DTS"
+          # 改名后的两盏必须落地（宽带 / 存储）
+          for fn in internet storage; do
+            grep -q "function = \"$fn\";" "$DTS" \
+              && echo "OK      LED function=$fn" \
+              || { echo "::error::DTS 中缺少 function=$fn"; exit 1; }
+          done
+
       # 必须在 clone 之后恢复缓存：zwrt/ 非空会让 git clone 失败
       - name: Restore ccache & dl
         uses: actions/cache@v4
@@ -252,6 +272,26 @@ jobs:
           # 自检：补丁后的镜像所有子镜像 hash 必须通过
           python3 scripts/fit_patch.py --check "$DST"
           ls -l "$DST" "${DST%.itb}.dtb"
+          # 断言：打出来的 DTB 里电源灯必须是 gpio1 6、无线灯必须是 gpio1 13
+          DTB="${DST%.itb}.dtb"
+          dtc -I dtb -O dts -o /tmp/final.dts "$DTB" 2>/dev/null
+          awk '/led_power: led-power/,/};/' /tmp/final.dts | grep -q '0x06' \
+            && echo "OK      led-power = gpio1 6（电源灯）" \
+            || { echo "::error::DTB 中 led-power 未修正为 gpio1 6"; exit 1; }
+          awk '/led-wlan/,/};/' /tmp/final.dts | grep -q '0x0d' \
+            && echo "OK      led-wlan = gpio1 13（无线灯）" \
+            || { echo "::error::DTB 中 led-wlan 未修正为 gpio1 13"; exit 1; }
+          awk '/led-wps/,/};/' /tmp/final.dts | grep -q '0x06' \
+            && echo "OK      led-wps = gpio0 6（WPS 灯）" \
+            || { echo "::error::DTB 中 led-wps 未修正为 gpio0 6"; exit 1; }
+          for st in power wlan internet storage wps; do
+            grep -q "function = \"$st\"" /tmp/final.dts \
+              && echo "OK      dtb function=$st" \
+              || { echo "::error::DTB 中缺少 LED function=$st"; exit 1; }
+          done
+          grep -q 'function = "fttr"' /tmp/final.dts \
+            && { echo "::error::DTB 中不应出现 fttr 灯（硬件直连不可控）"; exit 1; } \
+            || echo "OK      dtb 未声明 fttr 灯"
 
       - name: Write SHA256SUMS
         run: |

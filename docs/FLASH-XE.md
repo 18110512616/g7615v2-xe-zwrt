@@ -564,6 +564,7 @@ Command failed: ubus call system sysupgrade { … } (Connection failed)
 | 无线 | `iw dev` / LuCI 无线页 | `phy0-ap0`(2.4G) 与 `phy1-ap0`(5G) 都 UP；日志里 `zte-wlan-caldata` 提取校准成功 |
 | 重启行为 | 拔电重启 2~3 次 | 每次直接进 ZWRT，不碰 TFTP、不回原厂 |
 | PassWall | `ls /etc/init.d/passwall /etc/config/passwall`、`apk list --installed 2>/dev/null \| grep -E 'passwall\|xray-core'` | 都在（内置 PassWall + xray-core） |
+| 面板灯 | `ls /sys/class/leds/`；`echo 0 > /sys/class/leds/green:power/brightness`、`echo 0 > /sys/class/leds/green:wlan/brightness` | 依次是 `green:power`(电源) `green:wlan`(无线) `green:internet`(宽带) `green:phone`(电话) `red:los`(光信号) `green:wps`(WPS) `green:storage`(存储) `green:lan1`(2.5G) `green:lan2~4`(iTV/千兆口3/千兆口4)；灭 `green:power` 应灭「电源」位，灭 `green:wlan` 应灭「无线」位（v1.0.11 修正了上游接反的两路 GPIO、`green:wps` 的线号以及两处名称）。面板第 2 盏「光纤接入」和第 5 盏「光下联」由光模块 / FTTR 芯片硬件驱动，`/sys/class/leds` 里本来就没有它们，属正常 |
 
 ### 11.2 第一次进系统必做
 
