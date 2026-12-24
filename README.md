@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.9**
+- 版本：**v1.0.10**
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -17,8 +17,8 @@
 | `*-initramfs-mod.dtb` | 补丁后的 DTB，供核对 |
 | `SHA256SUMS.txt` | 全产物校验和 |
 
-固件内置：**dae 2.1.1（eBPF 透明代理 + 面板）**、**Lucky 3.5.0**、fwupdate、ttyd、DiskMan、openssh-sftp-server。
-不内置：PassWall（及其 xray/sing-box 隐式内核）、网络唤醒 WOL、UPnP、动态 DNS DDNS —— 见下方「为什么只有 dae」与 v1.0.6 记录。
+固件内置：**PassWall（LuCI 面板 + `xray-core` 核心 + `v2ray-geoip`/`v2ray-geosite` 规则库）**、**Lucky 3.5.0（含官方 LuCI 面板：服务 → Lucky）**、fwupdate、ttyd、DiskMan、openssh-sftp-server。
+不内置：`dae`（eBPF，v1.0.10 起整套替换为 PassWall）、`sing-box` 等其他代理内核、网络唤醒 WOL、UPnP、动态 DNS DDNS — 见下方「内置 PassWall」与 v1.0.10 / v1.0.6 记录。
 
 ## 用法
 
@@ -54,87 +54,87 @@ workflow 已开启 GitHub Actions 定时任务，每 **1 小时**检查一次 `f
 
 电信版真机实测记录与 `env_A`/`env_B` 生成工具：<https://github.com/mrhan2011/G7615v2>
 
-## 内置插件：Lucky
+## 内置插件：Lucky（含 LuCI 面板）
 
-自建包在 `packages/lucky/`，由 workflow 的 **Vendor in-tree packages** 步骤复制进上游源码树参与编译。
+仓库 `packages/` 下 vendored 了 Lucky 官方仓库 `gdy666/luci-app-lucky` 的三个包（原样拷贝，只做了必要适配），由 workflow 的 **Vendor in-tree packages** 步骤复制进上游源码树参与编译：
+
+| 包 | 内容 |
+|---|---|
+| `lucky` | Lucky 3.5.0 aarch64 官方静态二进制（`/usr/bin/lucky`）+ `/etc/init.d/lucky` + `/etc/config/lucky` + `lucky-call` / `lucky-watchdog` 辅助脚本 |
+| `luci-app-lucky` | LuCI 面板（菜单：**服务 → Lucky**），概览 / 访问规则 / 维护三页：启停服务、改端口/安全入口/外网访问、备份还原、重置管理员、看诊断日志 |
+| `luci-i18n-lucky-zh-cn` | 简体中文语言包（由 luci.mk 翻译机制自动生成） |
 
 | 项 | 值 |
 |---|---|
-| 版本 | **3.5.0**（上游 `gdy666/lucky` 最新正式版，按 `PKG_HASH` 锁定） |
-| 二进制 | 官方 release 的 `lucky_3.5.0_Linux_arm64.tar.gz` 内的 aarch64 **静态**文件，不做本地交叉编译 |
-| 安装位置 | `/usr/share/lucky/lucky` |
-| 面板 | 默认监听 `:16601`，浏览器直接访问 `http://<光猫IP>:16601` |
-| 服务 | procd 托管，`/etc/init.d/lucky`；开关与配置目录走 `/etc/config/lucky` |
-| 配置 | Lucky 自身在 `/etc/lucky/` 维护，本包不覆盖已有配置 |
+| 版本 | 核心 **3.5.0**（`lucky_3.5.0_Linux_arm64.tar.gz`），LuCI **3.0.0-r31** |
+| 安装位置 | 二进制 `/usr/bin/lucky`；辅助脚本 `/usr/libexec/lucky-call`、`lucky-watchdog`、`lucky-backup`、`lucky-diagnostics`、`lucky-luci-refresh` |
+| 配置目录 | `/etc/config/lucky.daji`（`uci get lucky.@lucky[0].configdir` 可改），Lucky 自己在该目录维护 `lucky_base.lkcf` 等 |
+| 服务开关 | `/etc/config/lucky`：`enabled`（默认 1）、`logger`、`watchdog`（意外退出自动恢复，默认 0） |
+| 后台 | 默认监听 `:16601`，也可在 LuCI「服务 → Lucky」里点“打开 Lucky 后台” |
+| 依赖 | `lua`、`libubus-lua`、`libuci-lua`、`luci-lib-nixio`、`luci-lib-jsonc`、`luci-lib-ip`、`rpcd-mod-file`（`LUCI_DEPENDS` 自动带入，体积都很小） |
 
 常用命令：
 
 ```sh
 /etc/init.d/lucky status
-uci set lucky.main.enabled=0 && uci commit lucky && /etc/init.d/lucky stop   # 关掉
+uci get lucky.@lucky[0].enabled            # 1=开机自启 0=不自启
+uci set lucky.@lucky[0].enabled=0 && uci commit lucky && /etc/init.d/lucky stop   # 关掉
+/usr/libexec/lucky-call status             # 面板同款状态查询
 ```
 
-要点：`ulimit -n` 在启动时抬到 999999（官方 systemd 用 `LimitNOFILE=999999`，反代场景句柄需求大），异常退出由 procd 自动拉起。
+要点：
 
-> 说明：上游 `gdy666/lucky` 的 tag 只到 **v3.5.0**，没有 3.8.x。若你记得的是别的项目版本号，告诉我具体来源，我按那个锁。
+- 启动命令是官方用法 `lucky -cd <配置目录>`（不是 `-c` 文件），procd 托管，异常退出自动拉起（`respawn 3600 5 5`）；
+- 之前自建包给 3.5.0 传了它不认识的 `-logLevel` 参数才导致崩溃循环，换成官方包后这个问题从根上消失（光猫现场验证：去掉该参数后 `:16601` 正常返回 200）；
+- 官方 `luci-app-lucky` 的 Makefile 用了较新 luci.mk 才有的 `Hooks/Prepare/Post`，本仓库固定的 `fxfall/luci` 版本没有这个钩子 → “资源加版本号重命名”那步不会执行，但菜单与前端引用保持原样（`lucky/config`），功能不受影响；`root/usr/libexec/` 三个脚本的 +x 位已直接写进 git，保证 `postinst` 里的 `lucky-luci-refresh` 能执行；
+- 第一次进 LuCI 若看不到菜单：同一标签页打开 `http://192.168.1.1/luci-static/lucky-menu-refresh.html` 刷新菜单即可（不用重新登录）。
 
-## 内置 dae（透明代理）
+## 内置 PassWall（透明代理）
 
-固件**内置 dae 2.1.1**。用的是 ZWRT 源码树里自带的那个包（`package/network/services/dae`，ImmortalWrt 维护版，注释里记着它替换掉了 1.0.0 的 DNS 连接泄漏：旧版缓存 DNS 转发器只有一个 conn 字段，并发查询会把前一个连接顶掉且永不关闭）。它跟你原来那套 daed 是同一个 eBPF 内核。
-
-包体全部在构建期从源码编出来，**不下载任何外部 apk**：
+v1.0.10 起代理由 **PassWall** 承担，原 `dae` 整套移除。`luci-app-passwall` 来自 `fxfall/luci` feed，`xray-core` 等核心由 `immortalwrt/packages` feed 在构建期编译，不下载任何外部 apk。
 
 | 包 | 作用 |
 |---|---|
-| `dae` | 主程序（Go 编译 + clang 生成 eBPF 程序） |
-| `dae-geoip` / `dae-geosite` | 把 `geoip.dat` / `geosite.dat` 指到 v2ray 数据包 |
-| `luci-app-dae` | 面板，依赖自动带上前三个，配一条就够 |
+| `luci-app-passwall` + `luci-i18n-passwall-zh-cn` | LuCI 面板与中文包 |
+| `xray-core` | 代理核心（`_INCLUDE_Xray=y`），reality / vless / vmess / trojan / shadowsocks 都能跑 |
+| `chinadns-ng` / `dns2socks` / `ipt2socks` / `microsocks` / `tcping` / `geoview` 等 | 面板依赖，自动带入 |
+| `kmod-nft-tproxy` / `kmod-nft-socket` / `kmod-nft-nat` / `kmod-nf-reject*` | 防火墙侧依赖，TCP redirect 与 UDP TPROXY 都能跑 |
+| `v2ray-geoip` / `v2ray-geosite` / `ca-bundle` | geoip.dat、geosite.dat 规则数据与 TLS 根证书 |
 
-`dae.config` 默认 **`enabled=0`**，刷完不会自动拉起空配置；需要先进面板配好订阅/节点再启用。
+### PassWall 的 INCLUDE_* 只开 Xray
 
-### 为什么只有 dae，不再放 PassWall
+`luci-app-passwall` 的 `INCLUDE_*` 子选项在 `Config.in` 里对 aarch64 **默认 `y`**，只写 `CONFIG_PACKAGE_luci-app-passwall=y` 会连带把 `sing-box`（解包约 35 MB）、`shadowsocks-rust`（客户端+服务端）、`simple-obfs`、`haproxy`、`smartdns`、`v2ray-plugin`（约 15 MB）全部编进固件（未压缩 +60 MB 量级）。所以 config 第 8 节把它们全部显式 `=n`，只留：
 
-PassWall 的 `INCLUDE_*` 子选项在 `Config.in` 里对 aarch64 **默认 `y`**，只写 `CONFIG_PACKAGE_luci-app-passwall=y` 会连带把 `xray-core`、`sing-box`、`smartdns`、`geoview`、`v2ray-plugin`、`simple-obfs` 全部编进固件：
-
-| 隐式带入 | apk 体积 | 解包后约 |
+| 开关 | 值 | 说明 |
 |---|---|---|
-| `xray-core` 26.11.9 | 10.46 MB | ~30 MB |
-| `sing-box` 1.13.21 | 14.89 MB | ~35 MB |
-| `smartdns` / `geoview` / `v2ray-plugin` / `simple-obfs` | 合计 ~1 MB | 数 MB |
+| `_INCLUDE_Xray` | y | 代理核心（解包约 30 MB，和原 dae 体积差不多） |
+| `_INCLUDE_V2ray_Geoview` | y | 面板里看规则集用的小工具 |
+| `_INCLUDE_SingBox` / `_INCLUDE_Shadowsocks_Rust_Client` / `_INCLUDE_Shadowsocks_Rust_Server` / `_INCLUDE_Simple_Obfs` / `_INCLUDE_Haproxy` / `_INCLUDE_SmartDNS` / `_INCLUDE_V2ray_Plugin` / `_INCLUDE_V2ray_Geodata` / `_INCLUDE_Hysteria` / `_INCLUDE_NaiveProxy` / `_INCLUDE_Shadow_TLS` / `_INCLUDE_Xray_Plugin` | n | 省空间，不进固件 |
 
-也就是说默认会多出 **60 MB 量级**的未压缩体积，两套代理内核与 dae 功能完全重叠；更麻烦的是 PassWall 走 nft/iptables redirect/tproxy，dae 走 eBPF `clsact`，两者同时接管同一张网卡会互相抢规则，实际只能启用一个，所以留着纯属占空间。
+workflow 的 `Apply .config` 对上面做正/反向断言：`luci-app-passwall`、`luci-i18n-passwall-zh-cn`、`_INCLUDE_Xray`、`xray-core`、`kmod-nft-tproxy`、`kmod-nft-socket`、`v2ray-geoip`、`v2ray-geosite` 必须 `=y`；`dae` 那套、`sing-box`、`_INCLUDE_SingBox` 必须不是 `=y`。manifest 阶段再核一遍。
 
-A53 双核 + 512 MB 内存的平台，代理交给 eBPF 的 dae 最省 CPU，PassWall 整套在 v1.0.6 移除。网络唤醒 wol、UPnP、动态 DNS 同步移除：唤醒不靠固件，端口映射与 DDNS 交给主路由 / Lucky 承担。
+### 内核侧（`config-7.3` 自带，不用改内核）
 
-## 内核侧要求（已全部满足）
+| 内核符号 | 上游值 | 对应包 |
+|---|---|---|
+| `CONFIG_NFT_TPROXY` | `m` | `kmod-nft-tproxy`（PassWall 依赖自动编入） |
+| `CONFIG_NFT_SOCKET` | `m` | `kmod-nft-socket` |
+| `CONFIG_NFT_NAT` | `m` | `kmod-nft-nat` |
+| `CONFIG_NF_REJECT_IPV4` / `_IPV6` | `m` | `kmod-nf-reject` / `kmod-nf-reject6` |
 
-上游注释写得很明确：`dae` 需要 `KERNEL_DEBUG_INFO_BTF` 和 `KERNEL_BPF_EVENTS`。前者 v1.0.3 显式打开，后者在 OpenWrt 里 `default y if KERNEL_DEBUG_INFO_BTF`，会自己跟上。
-
-| 能力 | 7615 现状 |
-|---|---|
-| `DEBUG_INFO_BTF` | v1.0.3 开了 `DEBUG_INFO_BTF=y` + `DEBUG_INFO_REDUCED=n` |
-| `BPF_EVENTS` / `KPROBES` | `KERNEL_BPF_EVENTS` 随 BTF 自动 `y`；config-7.3 里 `CONFIG_BPF_EVENTS=y` |
-| `BPF_SYSCALL` / `BPF_JIT` / `JIT_DEFAULT_ON` / `CGROUP_BPF` | config-7.3 本来 `y` |
-| `NET_SCH_INGRESS` / `NET_CLS_BPF` / `NET_ACT_BPF` / `NET_CLS_ACT` | `m` / `m` / `m` / `y`，对应 `kmod-sched-core`、`kmod-sched-bpf` |
-| `VETH` / `XDP_SOCKETS_DIAG` | `m`，对应 `kmod-veth`、`kmod-xdp-sockets-diag` |
+之前固件没有这些 kmod 是因为 dae 不需要、没被打进 rootfs；改用 PassWall 后由其依赖自动带入，UDP TPROXY 不用再手工装包（旧版固件缺 `nft_tproxy` 导致只能 TCP redirect 的问题随之解决）。
 
 自检（刷完固件后）：
 
 ```sh
-ls -l /sys/kernel/btf/vmlinux        # dae 的 BTF 硬门禁
-logread | grep -i dae
-uci show dae                          # 默认 enabled=0
-/etc/init.d/dae status
+apk list --installed 2>/dev/null | grep -E 'passwall|xray-core'
+ls /etc/init.d/passwall /etc/config/passwall
+logread | grep -i passwall
 ```
 
-启用后确认 eBPF 是否真的挂上了：
+`/etc/config/passwall` 默认 `enabled=0`，刷完不会自动拉起空配置：进 LuCI「服务 → PassWall」配好节点再启用。
 
-```sh
-tc filter show dev <网卡> ingress
-bpftool prog list 2>/dev/null | grep -i dae   # 若装了 bpftool
-```
-
-代价：dae 编译要 `golang/host` + `bpf-headers`（clang/llvm），**首次构建时间明显拉长**，之后靠 ccache 恢复。
+网络唤醒 wol、UPnP、动态 DNS 依旧不在固件内：唤醒不靠固件，端口映射与 DDNS 交给主路由 / Lucky 承担。
 
 ## 关于 `-mod.itb`
 
@@ -165,12 +165,37 @@ bpftool prog list 2>/dev/null | grep -i dae   # 若装了 bpftool
 ## 不做什么
 
 - 不集成 iStore（feed vendor 步骤容易在 defconfig 阶段被静默裁掉，换稳定性）
-- 不集成 NaiLink/daed：改用源码树自带的 dae 2.1.1，构建期编译，既不用下载外部 apk，也不需要 NaiLink 那套按固件 identity 匹配的备用 BTF
+- 不集成 NaiLink/daed/dae：v1.0.10 起代理统一为 PassWall（xray-core），不下载外部 apk，也不再需要 BTF
 - 不打 FTTR V2 SerDes 测试补丁（`#275`/`#323` 是下联从猫的实验性改动，未稳定前不进基线）
 - 不改 DTS、不改内核、不动 PON 校准路径——电信 XE 与联通版共用同一板型定义，实测可引导
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.10
+
+- **代理 dae → PassWall**：config 删掉 `dae`、`dae-geoip`、`dae-geosite`、`luci-app-dae`、
+  `kmod-sched-core`/`-bpf`、`kmod-veth`、`kmod-xdp-sockets-diag` 和内核 BTF 三行（`DEBUG_INFO_BTF` 等）；
+  换成 `luci-app-passwall` + `luci-i18n-passwall-zh-cn`，`_INCLUDE_Xray=y`、`_INCLUDE_V2ray_Geoview=y`，
+  其余 `INCLUDE_*`（SingBox / Shadowsocks_Rust / Simple_Obfs / Haproxy / SmartDNS / V2ray_Plugin /
+  V2ray_Geodata / Hysteria / NaiveProxy / Shadow_TLS / Xray_Plugin）全部显式 `=n`，避免默认 y 撑爆 rootfs；
+  保留 `ca-bundle`、`v2ray-geoip`、`v2ray-geosite`
+- workflow 断言同步：正向检查 `luci-app-passwall` / `luci-i18n-passwall-zh-cn` / `_INCLUDE_Xray` / `xray-core` /
+  `kmod-nft-tproxy` / `kmod-nft-socket` / `v2ray-geoip` / `v2ray-geosite`；
+  反向断言改为 `dae` 那套 + `_INCLUDE_SingBox` / `_INCLUDE_Hysteria` / `sing-box` + wol/upnp/ddns；
+  manifest 正向改查 `luci-app-passwall`、`luci-i18n-passwall-zh-cn`、`xray-core`，反向改查 `dae`/`luci-app-dae`/`dae-geoip`/`dae-geosite`/`sing-box`；
+  Release 说明改为「内置 PassWall（xray-core）+ Lucky 3.5.0，未集成 dae/sing-box/wol/upnp/ddns」
+- 内核 `config-7.3` 本来就带 `CONFIG_NFT_TPROXY=m` / `NFT_SOCKET=m` / `NFT_NAT=m` / `NF_REJECT_IPV4/6=m`，
+  PassWall 依赖会自动把 `kmod-nft-tproxy`、`kmod-nft-socket`、`kmod-nft-nat`、`kmod-nf-reject*` 编进固件，
+  UDP TPROXY 在正式固件里可用
+- **Lucky 换成官方整包 + 加官方 LuCI 面板**：`packages/lucky` 从自建（`/usr/share/lucky/lucky`、`-c /etc/lucky/lucky.conf`、
+  误传 `-logLevel` 导致 procd 崩溃循环）整体换成 Lucky 官方仓库 `gdy666/luci-app-lucky` 的 `lucky` 包
+  （`/usr/bin/lucky`、`-cd /etc/config/lucky.daji`、`lucky-call` / `lucky-watchdog` / 官方 `lucky.init`）；
+  新增官方 `luci-app-lucky`（LuCI 菜单：**服务 → Lucky**，概览/访问规则/维护）+ `luci-i18n-lucky-zh-cn`；
+  `config` 加 `CONFIG_PACKAGE_luci-app-lucky=y`、`CONFIG_PACKAGE_luci-i18n-lucky-zh-cn=y`，
+  workflow 正向断言与 manifest 检查同步加上 `luci-app-lucky` / `luci-i18n-lucky-zh-cn`。
+  旧自建包 `-logLevel` 崩溃循环问题随官方包消失（光猫已现场验证：去掉该参数后 16601 正常返回 200）
+- `docs/FLASH-XE.md` 同步：刷后验收、首次设置、备份路径、FAQ 里的 dae 换成 PassWall
 
 ### v1.0.9
 

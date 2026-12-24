@@ -563,7 +563,7 @@ Command failed: ubus call system sysupgrade { … } (Connection failed)
 | 根文件系统 | `mount \| grep overlay`、`df -h /overlay` | `/rom` squashfs + `/overlay` ubifs，可用约 80 MB |
 | 无线 | `iw dev` / LuCI 无线页 | `phy0-ap0`(2.4G) 与 `phy1-ap0`(5G) 都 UP；日志里 `zte-wlan-caldata` 提取校准成功 |
 | 重启行为 | 拔电重启 2~3 次 | 每次直接进 ZWRT，不碰 TFTP、不回原厂 |
-| BTF | `ls -l /sys/kernel/btf/vmlinux` | 存在（dae 的 eBPF CO-RE 门禁） |
+| PassWall | `ls /etc/init.d/passwall /etc/config/passwall`、`apk list --installed 2>/dev/null \| grep -E 'passwall\|xray-core'` | 都在（内置 PassWall + xray-core） |
 
 ### 11.2 第一次进系统必做
 
@@ -574,13 +574,13 @@ passwd
 # 2. 看固件版本/内置组件
 cat /etc/openwrt_release
 # 代理与反代服务：
-ls /etc/init.d/dae /etc/init.d/lucky
+ls /etc/init.d/passwall /etc/config/passwall /etc/init.d/lucky
 ```
 
 - **LuCI**：浏览器 `http://192.168.1.1`（用户 root + 你刚设的密码）；
-- **Lucky**：面板默认监听 `:16601`，访问 `http://192.168.1.1:16601` 初始化；服务由 procd 托管（`/etc/init.d/lucky`），配置在 `/etc/lucky/`，开关在 `/etc/config/lucky`；
-- **dae**：默认 `enabled=0` 不随系统自启。先进 LuCI 的 dae 面板配好订阅/节点再启用（或 `uci set dae.config.enabled=1 && uci commit dae && /etc/init.d/dae restart`）。本固件只内置 dae，**没有 PassWall / WOL / UPnP / DDNS**；需要 DDNS/反代交给 Lucky，端口映射交给主路由。
-- 查看 dae 是否挂上 eBPF：`tc filter show dev br-lan ingress`（启用后）、`logread | grep -i dae`。
+- **Lucky**：LuCI 菜单 **服务 → Lucky** 是官方插件页（概览/访问规则/维护：启停服务、改端口/安全入口、备份还原、重置管理员）；Lucky 自身后台默认监听 `:16601`，也可直接访问 `http://192.168.1.1:16601` 初始化；服务由 procd 托管（`/etc/init.d/lucky`），数据在 `/etc/config/lucky.daji/`，开关在 `/etc/config/lucky`（v1.0.10 起为官方整包 + 官方 LuCI，不再有自建包的 `-logLevel` 崩溃问题）。第一次进 LuCI 如果没看到菜单，同一标签页打开 `http://192.168.1.1/luci-static/lucky-menu-refresh.html` 即可；
+- **PassWall**：v1.0.10 起代理换成 PassWall（LuCI「服务 → PassWall」，内置 xray-core 核心 + v2ray-geoip/geosite 规则库）。`/etc/config/passwall` 默认 `enabled=0` 不随系统自启，面板里配好节点后再启用（或 `uci set passwall.@global[0].enabled=1 && uci commit passwall && /etc/init.d/passwall restart`）。本固件只内置 PassWall，**没有 dae / sing-box / WOL / UPnP / DDNS**；需要 DDNS/反代交给 Lucky，端口映射交给主路由。
+- 查看 PassWall 状态：`logread | grep -i passwall`、`/etc/init.d/passwall status`（启用后）。
 
 ---
 
@@ -601,7 +601,7 @@ ls /etc/init.d/dae /etc/init.d/lucky
 ## 13. 日常升级与配置备份
 
 - **日常升级只刷 `*-squashfs-sysupgrade.bin`**（LuCI「系统 → 备份/升级」上传，或 SSH `sysupgrade`）。不要拿 `initramfs` 当正式固件刷。
-- **保留配置**升级：`sysupgrade /tmp/sysupgrade.bin`（不带 `-n`）；跨大版本/首次换本仓库固件用 `-n` 更稳，刷前先 LuCI 导出配置备份或手工备份 `/etc/lucky/`、`/etc/config/dae`。
+- **保留配置**升级：`sysupgrade /tmp/sysupgrade.bin`（不带 `-n`）；跨大版本/首次换本仓库固件用 `-n` 更稳，刷前先 LuCI 导出配置备份或手工备份 `/etc/config/lucky.daji/`、`/etc/config/lucky`、`/etc/config/passwall`。
 - 本仓库每次 Release 都带 `SHA256SUMS.txt`；校验后再刷。
 
 ---
@@ -714,7 +714,7 @@ ls /etc/init.d/dae /etc/init.d/lucky
 不会，校准在 `wlan` 分区（mtd4），流程未动它。ZWRT 启动时 `mt7915e` 先打印 `eeprom load fail`，随后 `zte-wlan-caldata` 从 mtd3(wlan) 的 JFFS2 caldata 提取 4K EEPROM 即正常；这是正常日志顺序。
 
 **Q9：这个固件里有什么？**
-内置 dae 2.1.1（eBPF 透明代理 + LuCI 面板 + dae-geoip/geosite）、Lucky 3.5.0、fwupdate、ttyd、DiskMan、openssh-sftp-server、中文 LuCI；不内置 PassWall / WOL / UPnP / DDNS。详见仓库 README。
+内置 PassWall（LuCI 面板 + xray-core 核心 + v2ray-geoip/geosite 规则库）、Lucky 3.5.0、fwupdate、ttyd、DiskMan、openssh-sftp-server、中文 LuCI；不内置 dae / sing-box / WOL / UPnP / DDNS。详见仓库 README。
 
 **Q10：系统默认密码是什么？**
 ZWRT 默认 root 空密码（SSH 免密）；**刷完第一件事 `passwd` 设置密码**，别把管理口暴露到公网。
