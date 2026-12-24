@@ -1,0 +1,90 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -e
+. /usr/share/libubox/jshn.sh
+
+case "${1:-}" in
+list)
+	printf '%s\n' '{"status":{},"logs":{},"maintenance":{"check_geodata":""},"maintain":{"action":"","request_id":""},"action":{"action":""}}'
+	;;
+call)
+	case "${2:-}" in
+	status) /usr/libexec/daed/check ;;
+	maintenance)
+		input=''; read -r input || :
+		json_load "${input:-\{\}}" || exit 1
+		check_geodata=''; json_get_var check_geodata check_geodata || :
+		case "$check_geodata" in
+		1) /usr/libexec/daed/luci-proxy --maintenance geodata_check ;;
+		*) /usr/libexec/daed/luci-proxy --maintenance status ;; esac
+		;;
+	maintain)
+		input=''; read -r input || :
+		json_load "${input:-\{\}}" || exit 1
+		action=''; json_get_var action action
+		request_id=''; json_get_var request_id request_id || :
+		case "$action" in config_apply|config_stop|check|update|geodata|core_prepare_tproxy|core_prepare_tun|core_version_singbox|core_version_mihomo|core_update_singbox|core_update_mihomo|core_check_dae|core_check_singbox|core_check_mihomo|core_install_singbox|core_install_mihomo|core_install_extra|core_switch_dae|core_switch_singbox|core_switch_mihomo|core_check_singbox_tproxy|core_check_singbox_tun|core_check_mihomo_tproxy|core_check_mihomo_tun|core_switch_singbox_tproxy|core_switch_singbox_tun|core_switch_mihomo_tproxy|core_switch_mihomo_tun) /usr/libexec/daed/luci-proxy --maintenance "$action" --maintenance-job "$request_id" ;;
+		*) printf '%s\n' '{"success":false,"code":"invalid_action"}' ;; esac
+		;;
+	logs)
+		json_init
+		logs=$(tail -c 32768 /var/log/daed/daed.log 2>/dev/null | tail -n 120 | \
+			sed -E 's#[a-zA-Z][a-zA-Z0-9+.-]*://[^[:space:]"<>]+#[URL REDACTED]#g; s/([Tt]oken|[Pp]assword|[Aa]uthorization)([=: ]+)[^, ]+/\1\2[REDACTED]/g') || logs=''
+		json_add_string logs "$logs"
+		json_dump
+		;;
+	action)
+		input=''
+		read -r input || :
+		json_load "${input:-\{\}}" || exit 1
+		action=''
+		json_get_var action action
+		case "$action" in start|restart|stop|boot_enable|boot_disable) ;; *)
+			json_init
+			json_add_boolean success 0
+			json_add_string code 'invalid_action'
+			json_add_string scope 'service'
+			json_add_string message '此入口不支持该服务操作。应用配置请使用管理面板，或通过 maintain 提交 config_apply 并读取任务结果。'
+			json_dump
+			exit 0 ;;
+		esac
+		mkdir -p /var/lock
+		exec 9>/var/lock/daed-install.lock
+		if ! flock -n 9; then
+			json_init
+			json_add_boolean success 0
+			json_add_string message 'NaiLink 正在安装或执行其他服务操作，请稍后重试。'
+			json_dump
+			exit 0
+		fi
+		success=1
+		case "$action" in
+		start|restart)
+			if /usr/libexec/daed/check --check >/dev/null; then
+				uci set daed.main.enabled=1
+				uci commit daed
+				/etc/init.d/daed "$action" >/dev/null 2>&1 || success=0
+			else success=0; fi ;;
+		stop)
+			uci set daed.main.enabled=0
+			uci commit daed
+			/etc/init.d/daed stop >/dev/null 2>&1 || success=0 ;;
+		boot_enable) /etc/init.d/daed enable >/dev/null 2>&1 || success=0 ;;
+		boot_disable) /etc/init.d/daed disable >/dev/null 2>&1 || success=0 ;;
+		*) success=0 ;;
+		esac
+		json_init
+		json_add_boolean success "$success"
+		# This receipt only acknowledges the service-manager operation. Applied
+		# configuration is reported separately by GraphQL/maintenance receipts.
+		json_add_string scope 'service'
+		case "$action:$success" in
+		start:1|restart:1) json_add_string message '服务启动请求已受理；代理是否生效请查看管理面板的配置状态。' ;;
+		esac
+		json_dump
+		;;
+	*) exit 1 ;;
+	esac
+	;;
+*) exit 1 ;;
+esac

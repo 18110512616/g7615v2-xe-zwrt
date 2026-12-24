@@ -97,7 +97,8 @@ jobs:
             libssl-dev libtool libyaml-dev lld llvm ninja-build p7zip p7zip-full patch \
             pkgconf python3 python3-pip python3-ply python3-docutils python3-pyelftools \
             qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time \
-            uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd
+            uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd \
+            dwarves
 
       - name: Clone fxfall/ZWRT (next)
         id: zwrt
@@ -231,30 +232,38 @@ jobs:
             CONFIG_PACKAGE_lucky \
             CONFIG_PACKAGE_luci-app-lucky \
             CONFIG_PACKAGE_luci-i18n-lucky-zh-cn \
-            CONFIG_PACKAGE_luci-app-passwall \
-            CONFIG_PACKAGE_luci-i18n-passwall-zh-cn \
-            CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Xray \
-            CONFIG_PACKAGE_xray-core \
-            CONFIG_PACKAGE_kmod-nft-tproxy \
-            CONFIG_PACKAGE_kmod-nft-socket \
+            CONFIG_PACKAGE_daed-router \
+            CONFIG_PACKAGE_luci-app-daed-router \
+            CONFIG_PACKAGE_ca-bundle \
+            CONFIG_PACKAGE_jshn \
+            CONFIG_PACKAGE_jsonfilter \
+            CONFIG_PACKAGE_uclient-fetch \
+            CONFIG_PACKAGE_kmod-sched-core \
+            CONFIG_PACKAGE_kmod-sched-bpf \
+            CONFIG_PACKAGE_kmod-veth \
             CONFIG_PACKAGE_v2ray-geoip \
             CONFIG_PACKAGE_v2ray-geosite \
+            CONFIG_KERNEL_DEBUG_INFO_BTF \
             CONFIG_PACKAGE_openssh-sftp-server ; do
             if grep -q "^${opt}=y$" .config; then echo "OK      ${opt}"; else echo "::error::${opt} 未生效"; missing=1; fi
           done
-          # 反向断言：dae（已改用 PassWall）/ PassWall 大包 INCLUDE 开关 / 网络唤醒 / UPnP / 动态 DNS 均已按需求剔除，若被依赖倒灌回来必须报错
+          # 反向断言：PassWall/xray 那套、上游 dae、其他代理内核、网络唤醒 / UPnP / 动态 DNS 均已剔除，若被依赖倒灌回来必须报错
           for opt in \
+            CONFIG_PACKAGE_luci-app-passwall \
+            CONFIG_PACKAGE_luci-i18n-passwall-zh-cn \
+            CONFIG_PACKAGE_xray-core \
+            CONFIG_PACKAGE_kmod-nft-tproxy \
+            CONFIG_PACKAGE_kmod-nft-socket \
             CONFIG_PACKAGE_dae \
             CONFIG_PACKAGE_dae-geoip \
             CONFIG_PACKAGE_dae-geosite \
             CONFIG_PACKAGE_luci-app-dae \
-            CONFIG_PACKAGE_luci-app-passwall_INCLUDE_SingBox \
-            CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Hysteria \
             CONFIG_PACKAGE_sing-box \
             CONFIG_PACKAGE_luci-app-wol \
             CONFIG_PACKAGE_luci-app-upnp \
             CONFIG_PACKAGE_luci-app-ddns \
-            CONFIG_PACKAGE_ddns-scripts-cloudflare ; do
+            CONFIG_PACKAGE_ddns-scripts-cloudflare \
+            CONFIG_KERNEL_DEBUG_INFO_REDUCED ; do
             if grep -q "^${opt}=y$" .config; then echo "::error::${opt} 不应存在"; missing=1; else echo "OK      ${opt} 已裁掉"; fi
           done
           exit ${missing}
@@ -295,11 +304,11 @@ jobs:
           cp -v "${SYS}" "release/${FWUP_IMG}"
           echo "fwimg=${FWUP_IMG}" >> "$GITHUB_OUTPUT"
           MF=$(ls zwrt/bin/targets/zte/zx279133/*.manifest | head -1)
-          for p in zte-fttrd luci-app-zte-fttr kmod-mt7915e luci-app-fwupdate luci-app-passwall luci-i18n-passwall-zh-cn xray-core luci-app-lucky luci-app-ttyd; do
+          for p in zte-fttrd luci-app-zte-fttr kmod-mt7915e luci-app-fwupdate daed-router luci-app-daed-router luci-app-lucky luci-app-ttyd; do
             grep -q "^${p} " "$MF" && echo "manifest: ${p} 在固件内" || echo "::warning::manifest: ${p} 不在固件内"
           done
           # 已裁掉的包不该出现在 manifest 里
-          for p in dae luci-app-dae dae-geoip dae-geosite sing-box luci-app-wol etherwake luci-app-upnp miniupnpd luci-app-ddns ddns-scripts-cloudflare; do
+          for p in dae luci-app-dae dae-geoip dae-geosite sing-box luci-app-passwall luci-i18n-passwall-zh-cn xray-core kmod-nft-tproxy kmod-nft-socket luci-app-wol etherwake luci-app-upnp miniupnpd luci-app-ddns ddns-scripts-cloudflare; do
             # miniupnpd 在 manifest 里带 nftables/iptables 后缀，用 [- ] 分隔符匹配
             grep -qE "^${p}([ -])" "$MF" && echo "::error::manifest: ${p} 应已裁掉却仍在固件内" || echo "manifest: ${p} 已裁掉"
           done
@@ -364,8 +373,8 @@ jobs:
             - 版本号：`r${{ github.run_number }}-` + 本仓库短 SHA（写入 `DISTRIB_REVISION`；内置「状态 → 固件更新」据此判断新版本，检查源已指向本仓库，不再检查上游默认的 `cnjn/immortalwrt`）
             - 配置：`configs/g7615v2-xe.config`
             - 板型：`zte_g7615v2`（vid=77，256M SPI-NAND，kernel 16m@0x1700000 + ubi 216m@0x2700000）
-            - 代理：内置 `PassWall`（LuCI 面板 + `xray-core` 核心，支持 reality/vless/vmess/trojan 等）+ `v2ray-geoip`/`v2ray-geosite` 规则库
-            - 未集成：`dae`（eBPF，已整套替换为 PassWall）、sing-box 等其他代理内核、网络唤醒 wol、UPnP、DDNS
+            - 代理：内置自有 fork `NaiLink`（`daed-router`，eBPF 透明代理，LuCI 面板「服务 → NaiLink」）+ `v2ray-geoip`/`v2ray-geosite` 规则库；预编译 arm64 资产取自 `18110512616/NaiLink` Release
+            - 未集成：`PassWall`/`xray-core`、上游 `dae`、sing-box 等其他代理内核、网络唤醒 wol、UPnP、DDNS
             - 反代/端口转发：内置 `Lucky` 3.5.0（面板 `:16601`）
 
             ### 产物说明

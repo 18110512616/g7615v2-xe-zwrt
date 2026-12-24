@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.13**
+- 版本：**v1.0.14**（test 分支试用 NaiLink）
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -17,8 +17,8 @@
 | `*-initramfs-mod.dtb` | 补丁后的 DTB，供核对 |
 | `SHA256SUMS.txt` | 全产物校验和 |
 
-固件内置：**PassWall（LuCI 面板 + `xray-core` 核心 + `v2ray-geoip`/`v2ray-geosite` 规则库）**、**Lucky 3.5.0（含官方 LuCI 面板：服务 → Lucky）**、fwupdate（更新源已指向本仓库，见下）、ttyd、DiskMan、openssh-sftp-server。
-不内置：`dae`（eBPF，v1.0.10 起整套替换为 PassWall）、`sing-box` 等其他代理内核、网络唤醒 WOL、UPnP、动态 DNS DDNS — 见下方「内置 PassWall」与 v1.0.10 / v1.0.6 记录。
+固件内置：**NaiLink / daed-router（自有 fork，eBPF 透明代理，LuCI 面板「服务 → NaiLink」）+ `v2ray-geoip`/`v2ray-geosite` 规则库**、**Lucky 3.5.0（含官方 LuCI 面板：服务 → Lucky）**、fwupdate（更新源已指向本仓库，见下）、ttyd、DiskMan、openssh-sftp-server。
+不内置：`PassWall`/`xray-core`、上游 `dae`、`sing-box` 等其他代理内核、网络唤醒 WOL、UPnP、动态 DNS DDNS — 见下方「内置 NaiLink」与版本记录。
 
 ## 用法
 
@@ -89,50 +89,36 @@ uci set lucky.@lucky[0].enabled=0 && uci commit lucky && /etc/init.d/lucky stop 
 - 官方 `luci-app-lucky` 的 Makefile 用了较新 luci.mk 才有的 `Hooks/Prepare/Post`，本仓库固定的 `fxfall/luci` 版本没有这个钩子 → “资源加版本号重命名”那步不会执行，但菜单与前端引用保持原样（`lucky/config`），功能不受影响；`root/usr/libexec/` 三个脚本的 +x 位已直接写进 git，保证 `postinst` 里的 `lucky-luci-refresh` 能执行；
 - 第一次进 LuCI 若看不到菜单：同一标签页打开 `http://192.168.1.1/luci-static/lucky-menu-refresh.html` 刷新菜单即可（不用重新登录）。
 
-## 内置 PassWall（透明代理）
+## 内置 NaiLink（透明代理，test 分支试用）
 
-v1.0.10 起代理由 **PassWall** 承担，原 `dae` 整套移除。`luci-app-passwall` 来自 `fxfall/luci` feed，`xray-core` 等核心由 `immortalwrt/packages` feed 在构建期编译，不下载任何外部 apk。
+test 分支上代理由自有 fork **NaiLink**（`daed-router`，eBPF 透明代理）承担，`PassWall` / `xray-core` 整套移除。主包不在本固件树交叉编译 Go 后端，而是从 `18110512616/NaiLink` 的 Release 下载对应 aarch64 预编译 ipk，解出根文件系统随固件打包；面板（arch all）的脚本 / 视图 / ACL 较小，内置在 `packages/daed-router/luci-rootfs/`。
 
 | 包 | 作用 |
 |---|---|
-| `luci-app-passwall` + `luci-i18n-passwall-zh-cn` | LuCI 面板与中文包 |
-| `xray-core` | 代理核心（`_INCLUDE_Xray=y`），reality / vless / vmess / trojan / shadowsocks 都能跑 |
-| `chinadns-ng` / `dns2socks` / `ipt2socks` / `microsocks` / `tcping` / `geoview` 等 | 面板依赖，自动带入 |
-| `kmod-nft-tproxy` / `kmod-nft-socket` / `kmod-nft-nat` / `kmod-nf-reject*` | 防火墙侧依赖，TCP redirect 与 UDP TPROXY 都能跑 |
-| `v2ray-geoip` / `v2ray-geosite` / `ca-bundle` | geoip.dat、geosite.dat 规则数据与 TLS 根证书 |
+| `daed-router` | 静态链接 Go 后端 `daed` + `btf-probe` + `luci-proxy` + 维护脚本，预编译资产取自 NaiLink Release `openwrt-v0.6.98` |
+| `luci-app-daed-router` | LuCI 面板（服务 → NaiLink）、rpcd 接口、cgi 与前端视图 |
+| `ca-bundle` / `jshn` / `jsonfilter` / `uclient-fetch` | TLS 根证书与 JSON / 取数基础依赖 |
+| `kmod-sched-core` / `kmod-sched-bpf` / `kmod-veth` | eBPF 调度与虚拟网卡依赖 |
+| `v2ray-geoip` / `v2ray-geosite` | `geoip.dat` / `geosite.dat`，daed 符号链接到 `/usr/share/daed/` |
 
-### PassWall 的 INCLUDE_* 只开 Xray
+### 内核侧：打开 BTF
 
-`luci-app-passwall` 的 `INCLUDE_*` 子选项在 `Config.in` 里对 aarch64 **默认 `y`**，只写 `CONFIG_PACKAGE_luci-app-passwall=y` 会连带把 `sing-box`（解包约 35 MB）、`shadowsocks-rust`（客户端+服务端）、`simple-obfs`、`haproxy`、`smartdns`、`v2ray-plugin`（约 15 MB）全部编进固件（未压缩 +60 MB 量级）。所以 config 第 8 节把它们全部显式 `=n`，只留：
+NaiLink 的 eBPF 是 CO-RE，运行时需要 `/sys/kernel/btf/vmlinux`。本机型不在上游 BTF 白名单，`DEBUG_INFO_REDUCED` 默认 `y` 会挡住 BTF；config 里显式 `CONFIG_KERNEL_DEBUG_INFO_BTF=y` + `CONFIG_KERNEL_DEBUG_INFO_REDUCED=n` + `CONFIG_KERNEL_DEBUG_INFO=y`，由 pahole（`DWARVES`）随内核构建生成匹配本 7.3 内核的 vmlinux BTF；`CONFIG_BPF_EVENTS` 上游已是 `y`。
 
-| 开关 | 值 | 说明 |
-|---|---|---|
-| `_INCLUDE_Xray` | y | 代理核心（解包约 30 MB，和原 dae 体积差不多） |
-| `_INCLUDE_V2ray_Geoview` | y | 面板里看规则集用的小工具 |
-| `_INCLUDE_SingBox` / `_INCLUDE_Shadowsocks_Rust_Client` / `_INCLUDE_Shadowsocks_Rust_Server` / `_INCLUDE_Simple_Obfs` / `_INCLUDE_Haproxy` / `_INCLUDE_SmartDNS` / `_INCLUDE_V2ray_Plugin` / `_INCLUDE_V2ray_Geodata` / `_INCLUDE_Hysteria` / `_INCLUDE_NaiveProxy` / `_INCLUDE_Shadow_TLS` / `_INCLUDE_Xray_Plugin` | n | 省空间，不进固件 |
+> 试用注意：本仓库此前结论是 daed/dae 对 BTF 与内核 ABI 敏感，NaiLink 现成的外部 `.btf` 只对应 rockchip-armv8 / x86_64 的 25.12.6 内核，对不上这颗 zte 7.3 内核。这里改为在固件构建期生成匹配 BTF；真机上 eBPF 探针能否加载仍需上电后用 `btf-probe` / 面板「检查」验证。
 
-workflow 的 `Apply .config` 对上面做正/反向断言：`luci-app-passwall`、`luci-i18n-passwall-zh-cn`、`_INCLUDE_Xray`、`xray-core`、`kmod-nft-tproxy`、`kmod-nft-socket`、`v2ray-geoip`、`v2ray-geosite` 必须 `=y`；`dae` 那套、`sing-box`、`_INCLUDE_SingBox` 必须不是 `=y`。manifest 阶段再核一遍。
-
-### 内核侧（`config-7.3` 自带，不用改内核）
-
-| 内核符号 | 上游值 | 对应包 |
-|---|---|---|
-| `CONFIG_NFT_TPROXY` | `m` | `kmod-nft-tproxy`（PassWall 依赖自动编入） |
-| `CONFIG_NFT_SOCKET` | `m` | `kmod-nft-socket` |
-| `CONFIG_NFT_NAT` | `m` | `kmod-nft-nat` |
-| `CONFIG_NF_REJECT_IPV4` / `_IPV6` | `m` | `kmod-nf-reject` / `kmod-nf-reject6` |
-
-之前固件没有这些 kmod 是因为 dae 不需要、没被打进 rootfs；改用 PassWall 后由其依赖自动带入，UDP TPROXY 不用再手工装包（旧版固件缺 `nft_tproxy` 导致只能 TCP redirect 的问题随之解决）。
+workflow 的 `Apply .config` 做正/反向断言：`daed-router`、`luci-app-daed-router` 及其上述依赖、`v2ray-geoip`/`v2ray-geosite` 必须 `=y`；`luci-app-passwall`、`xray-core`、`kmod-nft-tproxy`、`kmod-nft-socket`、上游 `dae`、`sing-box` 等必须不是 `=y`。manifest 阶段再核一遍。
 
 自检（刷完固件后）：
 
 ```sh
-apk list --installed 2>/dev/null | grep -E 'passwall|xray-core'
-ls /etc/init.d/passwall /etc/config/passwall
-logread | grep -i passwall
+apk list --installed 2>/dev/null | grep -E 'daed-router|nailink'
+ls /etc/init.d/daed /etc/config/daed
+ls /sys/kernel/btf/vmlinux
+logread | grep -i daed
 ```
 
-`/etc/config/passwall` 默认 `enabled=0`，刷完不会自动拉起空配置：进 LuCI「服务 → PassWall」配好节点再启用。
+`/etc/config/daed` 默认 `enabled=0`，刷完不会自动拉起空配置：进 LuCI「服务 → NaiLink」配好节点再启用。代理核心（mihomo / sing-box）随 NaiLink 维护流程在线拉取，固件内不打包。
 
 网络唤醒 wol、UPnP、动态 DNS 依旧不在固件内：唤醒不靠固件，端口映射与 DDNS 交给主路由 / Lucky 承担。
 
@@ -215,13 +201,22 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 ## 不做什么
 
 - 不集成 iStore（feed vendor 步骤容易在 defconfig 阶段被静默裁掉，换稳定性）
-- 不集成 NaiLink/daed/dae：v1.0.10 起代理统一为 PassWall（xray-core），不下载外部 apk，也不再需要 BTF
+- main 基线不集成代理面板内核；`test` 分支试用自有 fork **NaiLink**（daed-router，eBPF），PassWall / xray-core / 上游 dae 均不进固件
 - 不打 FTTR V2 SerDes 测试补丁（`#275`/`#323` 是下联从猫的实验性改动，未稳定前不进基线）
 - 不改 DTS、不改内核、不动 PON 校准路径——电信 XE 与联通版共用同一板型定义，实测可引导
   （唯一例外见 v1.0.11 / v1.0.12：面板灯的上游定义与真机不符——「电源 / 无线」两盏 GPIO 接反、WPS 线号差一位、宽带与存储两处名称不对、「光纤接入」由 PWM 通道 3 驱动却未声明。构建期由 `scripts/patch_dts_leds.py` 修正 dts，并在内核 `config-7.3` 里打开 `CONFIG_LEDS_PWM`；其余节点名、别名、触发器语义都不变）
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.14（test 分支试用）
+
+- **PassWall / xray-core 整套移除**，改接入自有 fork **NaiLink**（`daed-router` 0.6.98）
+  - 新增 `packages/daed-router/`：主包构建期从 NaiLink Release 下载 `aarch64_cortex-a53` 预编译 ipk 解包随固件打包；面板脚本 / 视图 / ACL 内置在 `luci-rootfs/`
+  - 依赖对齐 NaiLink `openwrt/Makefile`：`ca-bundle jshn jsonfilter uclient-fetch kmod-sched-core kmod-sched-bpf kmod-veth v2ray-geoip v2ray-geosite`
+  - 内核打开 BTF：`CONFIG_KERNEL_DEBUG_INFO_BTF=y` + `CONFIG_KERNEL_DEBUG_INFO_REDUCED=n`（非白名单机型 REDUCED 默认 y，必须显式关掉）
+- workflow 断言同步：正向查 `daed-router` / `luci-app-daed-router` / sched-core / sched-bpf / veth / BTF；反向查 `luci-app-passwall` / `xray-core` / `kmod-nft-tproxy` / `kmod-nft-socket` / 上游 `dae` / `sing-box`；manifest 阶段复核
+- 试用风险：本 7.3 内核的匹配 BTF 为构建期生成，真机 eBPF 探针能否加载需上电后用 `btf-probe` / 面板检查验证；代理核心（mihomo / sing-box）在线拉取，固件内不打包
 
 ### v1.0.13
 
