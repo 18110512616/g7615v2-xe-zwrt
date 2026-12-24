@@ -162,7 +162,7 @@ uci show fwupdate                       # 确认 repo 已指向本仓库
 - 第 2 盏「光纤接入」不归 `gpio-leds` 管，而是挂在 **PWM** 上：把 4 路 PWM 逐个打开，只有 `pwmchip0/pwm3` 能点亮它（占空比 0% 灭、100% 亮，1 kHz 肉眼不闪）。上游 dts 完全没声明这盏，所以补一个 `pwm-leds` 节点接管；PWM 通道 1 是 CPU 调压（`cpu_regulator`），不能碰
 - 第 5 盏「光下联」软件确实点不亮：全部 `green:*` / `red:*` / `mt76-*` 的 `brightness` 写 0 时它仍常亮；再把 `gpiochip0/2/3/4/5` 上所有可导出的空闲脚逐组拉低、4 路 PWM 也逐个试过，都不亮 → 由 FTTR 芯片硬件直连驱动，固件无法声明
 - `lan1` 不能改名：上游 `01_leds` 和 `99-zte-leds-sync` 靠 `*:lan1` 找设备做 netdev 绑定，改了名 2.5G 口的灯就不跟链路走了
-- CI 两头都断言：打补丁后检查 dts 里的 `function = "internet"/"storage"`、`led-wps` 的 `gpio0 6`、`pwm-leds` 与 `pwms = <&pwm 3 1000000 0>`，并确认内核 `config-7.3` 已打开 `CONFIG_LEDS_PWM=y`；出包后再把 `-mod.dtb` 反编译回来，校验 `led-power=gpio1 6`、`led-wlan=gpio1 13`、`led-wps=gpio0 6`、六个 function 名（含 `fiber`）与 `pwm-leds` 节点，并反向断言没有凭空声明的 `fttr` 灯，任何一条不符直接编译失败
+- CI 两头都断言：打补丁后检查 dts 里的 `function = "internet"/"storage"`、`led-wps` 的 `gpio0 6`、`pwm-leds` 与 `pwms = <&pwm 3 1000000 0>`，并确认内核 `config-7.3` 已打开 `CONFIG_LEDS_PWM=y`；出包后由 `scripts/check_dtb_leds.py` 直接解析 `-mod.dtb` 的 FDT 结构块（复用 `fit_patch` 解析器），校验 `led-power=gpio1 6`、`led-wlan=gpio1 13`、`led-wps=gpio0 6`、六个 function 名（含 `fiber`）与 `pwm-leds` 节点，并反向断言没有凭空声明的 `fttr` 灯，任何一条不符直接编译失败。之所以不 `dtc` 反编译成文本再 grep：FDT 不保留源码 label（如 `led_power:`），反编译后节点只剩 `led-power`，按 label 文本匹配会永远落空误判
 
 现场临时核对（不用重刷也行）：
 
@@ -186,6 +186,7 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 只改**内存版**；flash 里正式系统的 DTB 保持只读，更安全
 - `read-only` 出现次数必须恰好 1，否则直接失败退出（上游 DTB 改结构时不会静默产出坏包）
 - `--check <file.itb>` 可单独校验任意 FIT 的所有子镜像 hash
+- `scripts/check_dtb_leds.py <xxx.dtb>`：直接解析 FDT 校验面板灯 GPIO/function，CI 出包后用它代替 `dtc` 反编译文本匹配
 
 本脚本产出与上述实测仓库的 `-mod.itb` **逐字节一致**（同一原版镜像，md5 均为 `1d72d1d78712921dd7709f7314fad510`）。
 
