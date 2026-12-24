@@ -1,0 +1,8 @@
+#!/bin/sh
+# 首启把 maofan 设为默认主题。
+# fork 自带的 30-luci-theme-maofan 只把主题注册进 luci.themes，不改动当前选中项；
+# 本脚本排在所有 30_* 主题注册脚本之后运行，把当前主题切到 maofan。
+uci -q set luci.themes.Maofan=/luci-static/maofan
+uci -q set luci.main.mediaurlbase=/luci-static/maofan
+uci commit luci
+exit 0

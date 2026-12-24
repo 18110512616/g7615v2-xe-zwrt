@@ -232,6 +232,9 @@ jobs:
             CONFIG_PACKAGE_lucky \
             CONFIG_PACKAGE_luci-app-lucky \
             CONFIG_PACKAGE_luci-i18n-lucky-zh-cn \
+            CONFIG_PACKAGE_luci-theme-maofan \
+            CONFIG_PACKAGE_luci-app-maofan \
+            CONFIG_PACKAGE_maofan-data \
             CONFIG_PACKAGE_daed-router \
             CONFIG_PACKAGE_luci-app-daed-router \
             CONFIG_PACKAGE_ca-bundle \
@@ -304,7 +307,7 @@ jobs:
           cp -v "${SYS}" "release/${FWUP_IMG}"
           echo "fwimg=${FWUP_IMG}" >> "$GITHUB_OUTPUT"
           MF=$(ls zwrt/bin/targets/zte/zx279133/*.manifest | head -1)
-          for p in zte-fttrd luci-app-zte-fttr kmod-mt7915e luci-app-fwupdate daed-router luci-app-daed-router luci-app-lucky luci-app-ttyd; do
+          for p in zte-fttrd luci-app-zte-fttr kmod-mt7915e luci-app-fwupdate daed-router luci-app-daed-router luci-app-lucky luci-i18n-lucky-zh-cn luci-theme-maofan luci-app-maofan maofan-data luci-app-ttyd; do
             grep -q "^${p} " "$MF" && echo "manifest: ${p} 在固件内" || echo "::warning::manifest: ${p} 不在固件内"
           done
           # 已裁掉的包不该出现在 manifest 里
@@ -358,6 +361,7 @@ jobs:
             - 代理：内置自有 fork `NaiLink`（`daed-router`，eBPF 透明代理，LuCI 面板「服务 → NaiLink」）+ `v2ray-geoip`/`v2ray-geosite` 规则库；预编译 arm64 资产取自 `18110512616/NaiLink` Release
             - 未集成：`PassWall`/`xray-core`、上游 `dae`、sing-box 等其他代理内核、网络唤醒 wol、UPnP、DDNS
             - 反代/端口转发：内置 `Lucky` 3.5.0（面板 `:16601`）
+            - 主题/仪表盘：内置 `maofan`（首启默认主题）+ 主页仪表盘（自有 fork）
 
             ### 产物说明
 

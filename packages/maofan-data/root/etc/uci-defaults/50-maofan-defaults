@@ -1,0 +1,24 @@
+#!/bin/sh
+# MaoFan 首启默认值兜底（只在缺失/旧上游地址时纠正，不覆盖用户已有选择）
+# 静默版本更新提醒默认关闭；更新源指向本仓
+
+UPD_URL='https://raw.githubusercontent.com/18110512616/luci-theme-maofan/main/latest.json'
+changed=0
+
+cur_chk=$(uci -q get maofan.main.update_check)
+if [ -z "$cur_chk" ]; then
+	uci -q set maofan.main.update_check='0'
+	changed=1
+fi
+
+cur_url=$(uci -q get maofan.main.update_url)
+case "$cur_url" in
+	''|*mao.fan*)
+		uci -q set maofan.main.update_url="$UPD_URL"
+		changed=1
+		;;
+esac
+
+[ "$changed" = "1" ] && uci -q commit maofan
+
+exit 0

@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.14**（test 分支试用 NaiLink）
+- 版本：**v1.0.15**（test 分支试用 NaiLink）
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -17,7 +17,7 @@
 | `*-initramfs-mod.dtb` | 补丁后的 DTB，供核对 |
 | `SHA256SUMS.txt` | 全产物校验和 |
 
-固件内置：**NaiLink / daed-router（自有 fork，eBPF 透明代理，LuCI 面板「服务 → NaiLink」）+ `v2ray-geoip`/`v2ray-geosite` 规则库**、**Lucky 3.5.0（含官方 LuCI 面板：服务 → Lucky）**、fwupdate（更新源已指向本仓库，见下）、ttyd、DiskMan、openssh-sftp-server。
+固件内置：**NaiLink / daed-router（自有 fork，eBPF 透明代理，LuCI 面板「服务 → NaiLink」）+ `v2ray-geoip`/`v2ray-geosite` 规则库**、**Lucky 3.5.0（含官方 LuCI 面板：服务 → Lucky）**、**maofan 主题 + 主页仪表盘（自有 fork，首启默认主题）**、fwupdate（更新源已指向本仓库，见下）、ttyd、DiskMan、openssh-sftp-server。
 不内置：`PassWall`/`xray-core`、上游 `dae`、`sing-box` 等其他代理内核、网络唤醒 WOL、UPnP、动态 DNS DDNS — 见下方「内置 NaiLink」与版本记录。
 
 ## 用法
@@ -88,6 +88,29 @@ uci set lucky.@lucky[0].enabled=0 && uci commit lucky && /etc/init.d/lucky stop 
 - 之前自建包给 3.5.0 传了它不认识的 `-logLevel` 参数才导致崩溃循环，换成官方包后这个问题从根上消失（光猫现场验证：去掉该参数后 `:16601` 正常返回 200）；
 - 官方 `luci-app-lucky` 的 Makefile 用了较新 luci.mk 才有的 `Hooks/Prepare/Post`，本仓库固定的 `fxfall/luci` 版本没有这个钩子 → “资源加版本号重命名”那步不会执行，但菜单与前端引用保持原样（`lucky/config`），功能不受影响；`root/usr/libexec/` 三个脚本的 +x 位已直接写进 git，保证 `postinst` 里的 `lucky-luci-refresh` 能执行；
 - 第一次进 LuCI 若看不到菜单：同一标签页打开 `http://192.168.1.1/luci-static/lucky-menu-refresh.html` 刷新菜单即可（不用重新登录）。
+
+## 内置 maofan 主题 + 仪表盘（自有 fork）
+
+仓库 `packages/` 下 vendored 了自有 fork `18110512616/luci-theme-maofan` 的三个纯文件包（arch all，不在本机做 C 编译），由 workflow 的 **Vendor in-tree packages** 步骤复制进上游源码树参与编译：
+
+| 包 | 内容 |
+|---|---|
+| `luci-theme-maofan` | maofan 主题；首启由 `97-maofan-theme-default` 把 `luci.main.mediaurlbase` 切到 `/luci-static/maofan`，作为默认主题 |
+| `luci-app-maofan` | 主页仪表盘（菜单：**主页**），依赖 `maofan-data` |
+| `maofan-data` | ucode 采集后端 + rpcd 接口：WAN / Wi-Fi / 连接数 / 速率 / NAT 等面板数据 |
+
+| 项 | 值 |
+|---|---|
+| 版本 | 1.3.16（与 fork Release 对齐） |
+| 依赖 | `ucode` + `ucode-mod-fs/ubus/uci` + `rpcd`（`luci-base` 已自动带入） |
+| 配置 | `/etc/config/maofan`：品牌名、布局、采集间隔、壁纸、更新检查（默认关闭，更新源指向本 fork） |
+| 采集服务 | `/etc/init.d/maofan-collector`（procd 托管，`collector=1` 开机自启） |
+
+要点：
+
+- fork 自带的 `30-luci-theme-maofan` 只把主题注册进 `luci.themes`、不改当前选中项；本固件额外加了 `97-maofan-theme-default`，排在所有 `30_*` 主题注册脚本之后把默认主题切到 maofan，避免被上游 design 主题的首启脚本顶回去
+- 只打包 fork 的三个 arch-all 包；NAT 探测用的原生 `maofan-stun` 二进制未随固件内置，采集端缺失时回退到 ucode 实现，面板 NAT 探测不可用不影响其余仪表盘数据
+- 更新检查默认关闭（`update_check=0`）；开启后检查源为 fork 自己的 `latest.json`
 
 ## 内置 NaiLink（透明代理，test 分支试用）
 
@@ -209,6 +232,12 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.15（test 分支试用）
+
+- **接入 maofan 主题并设为默认主题**：vendored 自有 fork `18110512616/luci-theme-maofan` 的 `luci-theme-maofan` / `luci-app-maofan` / `maofan-data` 三个 arch-all 包；`config` 打开对应三项；新增首启 uci-defaults `97-maofan-theme-default` 把 `luci.main.mediaurlbase` 切到 `/luci-static/maofan`
+- **补 Lucky 中文包进 manifest 断言**：workflow manifest 正向清单原先只校 `luci-app-lucky`，补上 `luci-i18n-lucky-zh-cn`，中文包若被静默裁掉 CI 直接告警
+- 同步：`.config` 断言与 manifest 检查加入 maofan 三项；README 增加 maofan 章节
 
 ### v1.0.14（test 分支试用）
 

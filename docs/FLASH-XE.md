@@ -564,6 +564,7 @@ Command failed: ubus call system sysupgrade { … } (Connection failed)
 | 无线 | `iw dev` / LuCI 无线页 | `phy0-ap0`(2.4G) 与 `phy1-ap0`(5G) 都 UP；日志里 `zte-wlan-caldata` 提取校准成功 |
 | 重启行为 | 拔电重启 2~3 次 | 每次直接进 ZWRT，不碰 TFTP、不回原厂 |
 | NaiLink | `ls /etc/init.d/daed /etc/config/daed`、`apk list --installed 2>/dev/null \| grep -E 'daed-router'`、`ls /sys/kernel/btf/vmlinux` | 都在（内置 NaiLink/daed-router + 内核 BTF） |
+| maofan 主题 | `apk list --installed 2>/dev/null \| grep maofan`、`uci get luci.main.mediaurlbase` | `luci-theme-maofan` / `luci-app-maofan` / `maofan-data` 都在；`mediaurlbase=/luci-static/maofan`（默认主题），菜单「主页」是仪表盘 |
 | 面板灯 | `ls /sys/class/leds/`；`echo 0 > /sys/class/leds/green:power/brightness`、`echo 0 > /sys/class/leds/green:wlan/brightness` | 依次是 `green:power`(电源) `green:fiber`(光纤接入，PWM 通道 3) `green:wlan`(无线) `green:internet`(宽带) `green:phone`(电话) `red:los`(光信号) `green:wps`(WPS) `green:storage`(存储) `green:lan1`(2.5G) `green:lan2~4`(iTV/千兆口3/千兆口4)；灭 `green:power` 应灭「电源」位，灭 `green:wlan` 应灭「无线」位，灭 `green:fiber` 应灭「光纤接入」位（v1.0.11 修正了上游接反的两路 GPIO、`green:wps` 的线号以及两处名称，v1.0.12 补上 PWM 驱动的「光纤接入」灯）。13 盏里只有第 5 盏「光下联」由 FTTR 芯片硬件直连、不受软件控制 |
 
 ### 11.2 第一次进系统必做
@@ -575,13 +576,14 @@ passwd
 # 2. 看固件版本/内置组件
 cat /etc/openwrt_release
 # 代理与反代服务：
-ls /etc/init.d/daed /etc/config/daed /etc/init.d/lucky
+ls /etc/init.d/daed /etc/config/daed /etc/init.d/lucky /etc/init.d/maofan-collector
 ```
 
 - **LuCI**：浏览器 `http://192.168.1.1`（用户 root + 你刚设的密码）；
 - **Lucky**：LuCI 菜单 **服务 → Lucky** 是官方插件页（概览/访问规则/维护：启停服务、改端口/安全入口、备份还原、重置管理员）；Lucky 自身后台默认监听 `:16601`，也可直接访问 `http://192.168.1.1:16601` 初始化；服务由 procd 托管（`/etc/init.d/lucky`），数据在 `/etc/config/lucky.daji/`，开关在 `/etc/config/lucky`（v1.0.10 起为官方整包 + 官方 LuCI，不再有自建包的 `-logLevel` 崩溃问题）。第一次进 LuCI 如果没看到菜单，同一标签页打开 `http://192.168.1.1/luci-static/lucky-menu-refresh.html` 即可；
 - **NaiLink**（test 分支试用）：代理为 NaiLink（LuCI「服务 → NaiLink」，`daed-router` 后端 + v2ray-geoip/geosite 规则库；透明代理 eBPF CO-RE，需要内核 BTF）。`/etc/config/daed` 默认 `enabled=0` 不随系统自启，面板里配好节点后再启用。本固件只内置 NaiLink，**没有 PassWall / xray-core / 上游 dae / sing-box / WOL / UPnP / DDNS**；需要 DDNS/反代交给 Lucky，端口映射交给主路由。
 - **BTF / eBPF 自检**：`ls -l /sys/kernel/btf/vmlinux` 应存在；跑 `/usr/libexec/daed/btf-probe`（或面板「检查」）确认 eBPF 探针能加载。真机若 BTF 探针不通过，先别急着启用代理；代理核心（mihomo / sing-box）由 NaiLink 在线拉取，固件内不打包。
+- **maofan**：默认主题 + 主页仪表盘（菜单「主页」）；采集服务 `/etc/init.d/maofan-collector`，品牌名 / 布局 / 壁纸在 `/etc/config/maofan`。
 - 查看 NaiLink 状态：`logread | grep -i daed`、`/etc/init.d/daed status`（启用后）。
 
 ---
@@ -716,7 +718,7 @@ ls /etc/init.d/daed /etc/config/daed /etc/init.d/lucky
 不会，校准在 `wlan` 分区（mtd4），流程未动它。ZWRT 启动时 `mt7915e` 先打印 `eeprom load fail`，随后 `zte-wlan-caldata` 从 mtd3(wlan) 的 JFFS2 caldata 提取 4K EEPROM 即正常；这是正常日志顺序。
 
 **Q9：这个固件里有什么？**
-内置 NaiLink/daed-router（test 分支试用，LuCI 面板 + eBPF 透明代理 + v2ray-geoip/geosite 规则库）、Lucky 3.5.0、fwupdate（更新源已指向 `18110512616/g7615v2-xe-zwrt`，不再查上游默认的 `cnjn/immortalwrt`）、ttyd、DiskMan、openssh-sftp-server、中文 LuCI；不内置 PassWall / xray-core / 上游 dae / sing-box / WOL / UPnP / DDNS。详见仓库 README。
+内置 NaiLink/daed-router（test 分支试用，LuCI 面板 + eBPF 透明代理 + v2ray-geoip/geosite 规则库）、Lucky 3.5.0、maofan 主题 + 主页仪表盘（自有 fork，默认主题）、fwupdate（更新源已指向 `18110512616/g7615v2-xe-zwrt`，不再查上游默认的 `cnjn/immortalwrt`）、ttyd、DiskMan、openssh-sftp-server、中文 LuCI；不内置 PassWall / xray-core / 上游 dae / sing-box / WOL / UPnP / DDNS。详见仓库 README。
 
 **Q10：系统默认密码是什么？**
 ZWRT 默认 root 空密码（SSH 免密）；**刷完第一件事 `passwd` 设置密码**，别把管理口暴露到公网。
