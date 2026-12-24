@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.11**
+- 版本：**v1.0.12**
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -138,12 +138,12 @@ logread | grep -i passwall
 
 ## 面板指示灯
 
-面板共 **13 盏**（按丝印从左到右：电源、光纤接入、光信号、宽带、光下联、2.5G口、iTV、千兆口3、千兆口4、电话、无线、WPS、存储）。我逐盏点亮核对过一遍（真机 G7615V2-XE，把灯全灭后一次只点一盏，看物理丝印亮哪个）。上游 `zx279133-zte-g7615v2.dts` 有三类问题：**两盏接反**、**一盏线号差一位**、**两盏名字和丝印不符**。构建期由 `scripts/patch_dts_leds.py` 原地修掉：
+面板共 **13 盏**（按丝印从左到右：电源、光纤接入、光信号、宽带、光下联、2.5G口、iTV、千兆口3、千兆口4、电话、无线、WPS、存储）。我逐盏点亮核对过一遍（真机 G7615V2-XE，把灯全灭后一次只点一盏，看物理丝印亮哪个）。上游 `zx279133-zte-g7615v2.dts` 有四类问题：**两盏接反**、**一盏线号差一位**、**两盏名字和丝印不符**、**一盏（光纤接入）由 PWM 驱动却没声明**。构建期由 `scripts/patch_dts_leds.py` 原地修掉：
 
 | 位置 | 面板丝印 | sysfs（修正后） | GPIO | 上游写法 | 修正内容 |
 |---|---|---|---|---|---|
 | 1 | 电源 | `green:power` | `gpio1 6` | `gpio1 13` ❌ | 换 GPIO，`default-state=on` 常亮 |
-| 2 | 光纤接入 | —（硬件直连） | — | 未声明 | 光模块硬件驱动，软件不可控 |
+| 2 | 光纤接入 | `green:fiber` | PWM 通道 3（`pwm@14f10000`） | 未声明 | 补 `pwm-leds` 节点，1 kHz 调光，`brightness` 0/1 = 灭/亮，需内核 `CONFIG_LEDS_PWM` |
 | 3 | 光信号（红） | `red:los` | `gpio1 11` | `los` ✅ | — |
 | 4 | 宽带 | `green:internet` | `gpio1 12` | 叫 `pon` | 只改名（GPIO 不动） |
 | 5 | 光下联 | —（硬件直连） | — | 未声明 | FTTR 芯片硬件驱动，软件不可控 |
@@ -159,15 +159,17 @@ logread | grep -i passwall
 - 「电源 ↔ `green:wlan`」这条线索和实测一致：只点 `green:power` 亮的是**无线**位，只点 `green:wlan` 亮的才是**电源**位；兄弟机型 `zx279133-zte-g7611v2.dts` 本来就是 `power=gpio1 6 / wlan=gpio1 13`，可交叉印证
 - WPS 灯差一位有明确的成因：`gpio-ranges` 里引脚号与 line 号整体偏移一位（line 0 → `p0-14`、line 1..13 → `p0-0..p0-12`），上游按 pinctrl 的 `p0-5` 直接写成了 line 5（GPIO 517）。实测 517 点不亮任何灯，518 才是 WPS
 - 不修的后果：电源灯不亮／跟着无线吞吐乱闪，「无线」位反而常亮，WPS 灯永远不亮
-- 第 2 盏「光纤接入」和第 5 盏「光下联」不归 `gpio-leds` 管：全部 `green:*` / `red:*` / `mt76-*` 的 `brightness` 写 0 时「光下联」仍常亮；再把 `gpiochip0/2/3/4/5` 上所有可导出的空闲脚逐组拉低，除 WPS 外没有一盏能被点亮 → 这两盏由光模块 / FTTR 芯片硬件直接驱动，固件既不声明也无法声明
+- 第 2 盏「光纤接入」不归 `gpio-leds` 管，而是挂在 **PWM** 上：把 4 路 PWM 逐个打开，只有 `pwmchip0/pwm3` 能点亮它（占空比 0% 灭、100% 亮，1 kHz 肉眼不闪）。上游 dts 完全没声明这盏，所以补一个 `pwm-leds` 节点接管；PWM 通道 1 是 CPU 调压（`cpu_regulator`），不能碰
+- 第 5 盏「光下联」软件确实点不亮：全部 `green:*` / `red:*` / `mt76-*` 的 `brightness` 写 0 时它仍常亮；再把 `gpiochip0/2/3/4/5` 上所有可导出的空闲脚逐组拉低、4 路 PWM 也逐个试过，都不亮 → 由 FTTR 芯片硬件直连驱动，固件无法声明
 - `lan1` 不能改名：上游 `01_leds` 和 `99-zte-leds-sync` 靠 `*:lan1` 找设备做 netdev 绑定，改了名 2.5G 口的灯就不跟链路走了
-- CI 两头都断言：打补丁后检查 dts 里的 `function = "internet"/"storage"` 与 `led-wps` 的 `gpio0 6`；出包后再把 `-mod.dtb` 反编译回来，校验 `led-power=gpio1 6`、`led-wlan=gpio1 13`、`led-wps=gpio0 6`、五个 function 名，并反向断言没有凭空声明的 `fttr` 灯，任何一条不符直接编译失败
+- CI 两头都断言：打补丁后检查 dts 里的 `function = "internet"/"storage"`、`led-wps` 的 `gpio0 6`、`pwm-leds` 与 `pwms = <&pwm 3 1000000 0>`，并确认内核 `config-7.3` 已打开 `CONFIG_LEDS_PWM=y`；出包后再把 `-mod.dtb` 反编译回来，校验 `led-power=gpio1 6`、`led-wlan=gpio1 13`、`led-wps=gpio0 6`、六个 function 名（含 `fiber`）与 `pwm-leds` 节点，并反向断言没有凭空声明的 `fttr` 灯，任何一条不符直接编译失败
 
 现场临时核对（不用重刷也行）：
 
 ```sh
 echo none > /sys/class/leds/green:power/trigger; echo 0 > /sys/class/leds/green:power/brightness   # 灭的是「无线」位
 echo none > /sys/class/leds/green:wlan/trigger;  echo 0 > /sys/class/leds/green:wlan/brightness    # 灭的是「电源」位
+echo 0 > /sys/class/leds/green:fiber/brightness                                                  # 灭的是「光纤接入」位（PWM 通道 3）
 ```
 
 ## 关于 `-mod.itb`
@@ -202,10 +204,24 @@ echo none > /sys/class/leds/green:wlan/trigger;  echo 0 > /sys/class/leds/green:
 - 不集成 NaiLink/daed/dae：v1.0.10 起代理统一为 PassWall（xray-core），不下载外部 apk，也不再需要 BTF
 - 不打 FTTR V2 SerDes 测试补丁（`#275`/`#323` 是下联从猫的实验性改动，未稳定前不进基线）
 - 不改 DTS、不改内核、不动 PON 校准路径——电信 XE 与联通版共用同一板型定义，实测可引导
-  （唯一例外见 v1.0.11：面板灯的上游定义与真机不符——「电源 / 无线」两盏 GPIO 接反、WPS 线号差一位、宽带与存储两处名称不对，构建期由 `scripts/patch_dts_leds.py` 原地修正，节点名、别名、触发器语义都不变）
+  （唯一例外见 v1.0.11 / v1.0.12：面板灯的上游定义与真机不符——「电源 / 无线」两盏 GPIO 接反、WPS 线号差一位、宽带与存储两处名称不对、「光纤接入」由 PWM 通道 3 驱动却未声明。构建期由 `scripts/patch_dts_leds.py` 修正 dts，并在内核 `config-7.3` 里打开 `CONFIG_LEDS_PWM`；其余节点名、别名、触发器语义都不变）
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.12
+
+- **找到第 2 盏「光纤接入」的驱动方式：PWM 通道 3**（此前 v1.0.11 误判为「硬件直连、软件不可控」纠正）
+  现象：13 盏全点亮、只留 WPS 灭时，实际灭的是「WPS」和「光纤接入」两盏 → 说明这盏没有被任何 `gpio-leds` 节点驱动
+  定位：把 `pwmchip0` 的三路空闲通道（0 / 2 / 3，通道 1 是 `cpu_regulator` 不能碰）逐个打开二分，只有 **通道 3** 能点亮它；
+  `pwm@14f10000` 通道 3 占空比 0% → 灭、100% → 亮（1 kHz 稳定不闪）
+- **新增 `pwm-leds` 节点**：`led-fiber`（`green:fiber`，`pwms = <&pwm 3 1000000 0>`，`max-brightness=1`，`default-state=on`），
+  由 `scripts/patch_dts_leds.py` 幂等追加，`/sys/class/leds/green:fiber/brightness` 即可开关这盏
+- **内核打开 `CONFIG_LEDS_PWM`**：上游 `target/linux/zte/zx279133/config-7.3` 里是 `not set`，构建期 sed 打开并断言，
+  否则 dts 里的 `pwm-leds` 节点没有驱动接管、这盏灯依旧不亮
+- CI 断言扩充：dts 侧检查 `pwm-leds` / `pwms = <&pwm 3 1000000 0>` / `CONFIG_LEDS_PWM=y`；
+  DTB 侧增加 `function = "fiber"` 与 `pwm-leds` 节点校验
+- 版本锚点 `README` 面板表、`docs/FLASH-XE.md` 验收表同步：13 盏里 **12 盏软件可控**，只剩「光下联」由 FTTR 硬件直连
 
 ### v1.0.11
 
@@ -219,7 +235,7 @@ echo none > /sys/class/leds/green:wlan/trigger;  echo 0 > /sys/class/leds/green:
   成因是 `gpio-ranges` 里引脚号与 line 号整体偏移一位（line 0 → `p0-14`、line 1..13 → `p0-0..p0-12`），上游按 `p0-5` 写成了 line 5
 - **两盏名字与丝印不符**：`pon`→`internet`（面板写「宽带」）、`usb`→`storage`（面板写「存储」，保留 `usbport` 触发）；
   GPIO 不动，`lan1` 保持原名因为它同时是 netdev 名（2.5G 口暴露为 `lan1`，改名会丢掉链路绑定）
-- **两盏硬件直连、固件不可控**：第 2 盏「光纤接入」、第 5 盏「光下联」。
+- **两盏硬件直连、固件不可控**（注：第 2 盏的结论已被 v1.0.12 推翻——它其实由 PWM 通道 3 驱动）：第 2 盏「光纤接入」、第 5 盏「光下联」。
   全部 `green:*`/`red:*`/`mt76-*` 的 `brightness` 写 0 后「光下联」仍常亮；
   再把 `gpiochip0/2/3/4/5` 所有可导出空闲脚逐组拉低（低电平点亮），除 WPS 外无一能被点亮 → 由光模块 / FTTR 芯片硬件驱动，
   dts 因此**不声明**这两个节点（也反向断言不允许出现 `fttr` 灯）

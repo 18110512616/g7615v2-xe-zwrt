@@ -5,7 +5,7 @@
 
     位置  面板丝印    对应的 sysfs       GPIO 线号     上游写法
      1    电源        green:power       gpio1 6        gpio1 13    ❌ 接反
-     2    光纤接入    —— 硬件直连，软件不可控 ——
+     2    光纤接入    green:fiber       PWM 通道 3    未声明      ➕ 补声明
      3    光信号      red:los           gpio1 11       los         ✅
      4    宽带        green:internet    gpio1 12       叫 pon      ⚠ 改名
      5    光下联      —— 硬件直连，软件不可控 ——
@@ -34,11 +34,15 @@
    lan1 保持原名：它同时是 netdev 名（patch 730 把 2.5G 口暴露成 lan1），
    改名会让上游 01_leds / 99-zte-leds-sync 的自动绑定找不到它。
 
-剩下两盏（第 2 盏「光纤接入」、第 5 盏「光下联」）不归 gpio-leds 管：
-把全部 green:*/red:*/mt76-* 的 brightness 写 0 后「光下联」仍常亮；
-再把 gpiochip0/2/3/4/5 上所有可导出的空闲脚逐组拉低（GPIO 均低电平点亮），
-除 WPS（GPIO 518）外没有一盏能被点亮，说明这两盏由光模块 / FTTR 芯片
-硬件直接驱动，固件既不声明也无法声明。
+4) 第 2 盏「光纤接入」不在 gpio-leds 管辖内：实测它由 PWM 控制器
+   pwm@14f10000 的通道 3 调光驱动（duty 0% 灭、100% 亮，1 kHz 稳定不闪）。
+   上游 dts 完全没声明这盏灯，这里补一个 pwm-leds 节点接管它。
+   注意 pwm 通道 1 被 cpu_regulator 占用（CPU 调压），通道 3 空闲可用；
+   内核需 CONFIG_LEDS_PWM=y（上游 config-7.3 里是 not set，构建时打开）。
+
+最后一盏（第 5 盏「光下联」）确实不归软件管：把全部 green:*/red:*/mt76-*
+的 brightness 写 0 后它仍常亮，且 gpiochip0/2/3/4/5 所有可导出空闲脚、
+4 路 PWM 逐路试过都点不亮它——由 FTTR 硬件直接驱动，固件无法声明。
 
 脚本幂等：已改过的文件再跑一遍会直接跳过。
 """
@@ -56,6 +60,28 @@ RENAMES = [
     ("led-pon {", 'function = "pon";', 'function = "internet";'),
     ("led-usb {", "function = LED_FUNCTION_USB;", 'function = "storage";'),
 ]
+
+
+FIBER_NODE = """
+/*
+ * 第 2 盏「光纤接入」不挂 GPIO，由 pwm@14f10000 的通道 3 调光驱动：
+ * 占空比 0% 灭、100% 亮（1 kHz，肉眼不闪）。上游 dts 未声明，这里补上。
+ * pwms = <&pwm 通道号 周期ns 标志>；max-brightness=1 让 brightness 直接当开关。
+ */
+&{/} {
+\tpwm_leds: pwm-leds {
+\t\tcompatible = "pwm-leds";
+
+\t\tled_fiber: led-fiber {
+\t\t\tcolor = <LED_COLOR_ID_GREEN>;
+\t\t\tfunction = "fiber";
+\t\t\tpwms = <&pwm 3 1000000 0>;
+\t\t\tmax-brightness = <1>;
+\t\t\tdefault-state = "on";
+\t\t};
+\t};
+};
+"""
 
 
 def block_span(text, header):
@@ -121,7 +147,14 @@ def main():
         else:
             raise SystemExit(f"::error::{header} 里既没有 {old} 也没有 {new}，无法判定")
 
-    # ---- 4. 断言 ----
+    # ---- 4. 补声明第 2 盏「光纤接入」：PWM 通道 3 ----
+    if "led_fiber: led-fiber {" in text:
+        print("fiber：pwm-leds 节点已存在，跳过")
+    else:
+        text = text.rstrip("\n") + "\n" + FIBER_NODE
+        print("fiber：新增 pwm-leds 节点（&pwm 通道 3，1 kHz，占空比 0=灭/1=亮）")
+
+    # ---- 5. 断言 ----
     _, p_end2 = block_span(text, "led_power: led-power {")
     p2 = text[text.find("led_power: led-power {"):p_end2]
     w_s2, w_e2 = block_span(text, "led-wlan {")
@@ -135,6 +168,10 @@ def main():
     assert WPS_PIN_NEW in wps and "LED_FUNCTION_WPS" in wps, "WPS 灯定义不符合预期"
     assert re.search(r'function = "internet";', text), "宽带灯未改名"
     assert re.search(r'function = "storage";', text), "存储灯未改名"
+    assert 'compatible = "pwm-leds";' in text, "缺少 pwm-leds 节点（光纤接入灯）"
+    assert "led_fiber: led-fiber {" in text, "缺少 led-fiber 节点（光纤接入灯）"
+    assert re.search(r'function = "fiber";', text), "光纤接入灯 function 缺失"
+    assert "pwms = <&pwm 3 1000000 0>;" in text, "光纤接入灯未指向 &pwm 通道 3"
     assert 'function = "fttr";' not in text, "不应声明 fttr 灯（硬件直连，不受控）"
 
     if text == orig:
