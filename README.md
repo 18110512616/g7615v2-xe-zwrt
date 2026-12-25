@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.16**（test 分支试用 NaiLink）
+- 版本：**v1.0.17**（test 分支试用 NaiLink）
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -233,6 +233,11 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.17（test 分支试用）
+
+- **补掉 bootstrap 的第二条倒灌路径**：v1.0.16 只从 mk 公共清单摘除了 bootstrap，但 `default-settings-chn` 仍带入 `luci` 元集合 → `luci-light`，而 `luci-light` 硬依赖 `+luci-theme-bootstrap`，把 bootstrap 再次拉进固件（Apply .config 反向断言失败）。`scripts/patch_theme_packages.py` 新增 `feed` 模式，在 `feeds install -a` 之后剥离 `luci-light` 对 bootstrap 的集合依赖；mk 清单摘除仍保留
+- 同步：workflow 在 feed 安装后新增「Strip bootstrap dep from luci-light feed」步骤
 
 ### v1.0.16（test 分支试用）
 

@@ -203,6 +203,14 @@ jobs:
           echo "===== 已注册的 package/feeds ====="
           ls package/feeds/
 
+      - name: Strip bootstrap dep from luci-light feed
+        run: |
+          # mk 清单摘掉 bootstrap 后，default-settings-chn 仍带入 luci 元集合 →
+          # luci-light，而 luci-light 硬依赖 +luci-theme-bootstrap，会把 bootstrap
+          # 再次倒灌；这里在 feeds install 之后把这条集合依赖也剥离。
+          python3 scripts/patch_theme_packages.py zwrt feed
+
+
       - name: Vendor in-tree packages
         run: |
           # 自建包在仓库 packages/ 下，复制进上游源码树参与编译
