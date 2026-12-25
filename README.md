@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.15**（test 分支试用 NaiLink）
+- 版本：**v1.0.16**（test 分支试用 NaiLink）
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -17,7 +17,7 @@
 | `*-initramfs-mod.dtb` | 补丁后的 DTB，供核对 |
 | `SHA256SUMS.txt` | 全产物校验和 |
 
-固件内置：**NaiLink / daed-router（自有 fork，eBPF 透明代理，LuCI 面板「服务 → NaiLink」）+ `v2ray-geoip`/`v2ray-geosite` 规则库**、**Lucky 3.5.0（含官方 LuCI 面板：服务 → Lucky）**、**maofan 主题 + 主页仪表盘（自有 fork，首启默认主题）**、fwupdate（更新源已指向本仓库，见下）、ttyd、DiskMan、openssh-sftp-server。
+固件内置：**NaiLink / daed-router（自有 fork，eBPF 透明代理，LuCI 面板「服务 → NaiLink」）+ `v2ray-geoip`/`v2ray-geosite` 规则库**、**Lucky 3.5.0（含官方 LuCI 面板：服务 → Lucky）**、**maofan 主题 + 主页仪表盘（自有 fork，唯一内置主题、首启默认主题）**、fwupdate（更新源已指向本仓库，见下）、ttyd、DiskMan、openssh-sftp-server。
 不内置：`PassWall`/`xray-core`、上游 `dae`、`sing-box` 等其他代理内核、网络唤醒 WOL、UPnP、动态 DNS DDNS — 见下方「内置 NaiLink」与版本记录。
 
 ## 用法
@@ -108,7 +108,8 @@ uci set lucky.@lucky[0].enabled=0 && uci commit lucky && /etc/init.d/lucky stop 
 
 要点：
 
-- fork 自带的 `30-luci-theme-maofan` 只把主题注册进 `luci.themes`、不改当前选中项；本固件额外加了 `97-maofan-theme-default`，排在所有 `30_*` 主题注册脚本之后把默认主题切到 maofan，避免被上游 design 主题的首启脚本顶回去
+- 上游 ONU 公共包清单默认带的 `luci-theme-bootstrap` / `luci-theme-design` 已由 `scripts/patch_theme_packages.py` 从设备 `DEVICE_PACKAGES` 剔除，固件**只保留 maofan** 这一个主题；这两个上游主题均无独立中文语言包
+- fork 自带的 `30-luci-theme-maofan` 只把主题注册进 `luci.themes`、不改当前选中项；本固件额外加了 `97-maofan-theme-default`，排在所有 `30_*` 主题注册脚本之后把默认主题切到 maofan
 - 只打包 fork 的三个 arch-all 包；NAT 探测用的原生 `maofan-stun` 二进制未随固件内置，采集端缺失时回退到 ucode 实现，面板 NAT 探测不可用不影响其余仪表盘数据
 - 更新检查默认关闭（`update_check=0`）；开启后检查源为 fork 自己的 `latest.json`
 
@@ -232,6 +233,11 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.16（test 分支试用）
+
+- **剔除上游内置主题，只保留 maofan**：上游 ONU 公共包清单 `ZTE_ONU_COMMON_PACKAGES` 默认带 `luci-theme-bootstrap` / `luci-theme-design`，被写进 `DEVICE_PACKAGES` 强制选中；新增 `scripts/patch_theme_packages.py` 在构建期从 mk 公共清单摘除这两个主题，`.config` 显式 `not set` 兜底。bootstrap / design 均无独立中文语言包，无需再剔 i18n
+- 同步：CI 反向断言与 manifest 「应已裁掉」清单加入 `luci-theme-bootstrap` / `luci-theme-design`，若被依赖倒灌回来 CI 报错
 
 ### v1.0.15（test 分支试用）
 

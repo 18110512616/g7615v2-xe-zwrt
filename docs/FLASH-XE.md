@@ -564,7 +564,7 @@ Command failed: ubus call system sysupgrade { … } (Connection failed)
 | 无线 | `iw dev` / LuCI 无线页 | `phy0-ap0`(2.4G) 与 `phy1-ap0`(5G) 都 UP；日志里 `zte-wlan-caldata` 提取校准成功 |
 | 重启行为 | 拔电重启 2~3 次 | 每次直接进 ZWRT，不碰 TFTP、不回原厂 |
 | NaiLink | `ls /etc/init.d/daed /etc/config/daed`、`apk list --installed 2>/dev/null \| grep -E 'daed-router'`、`ls /sys/kernel/btf/vmlinux` | 都在（内置 NaiLink/daed-router + 内核 BTF） |
-| maofan 主题 | `apk list --installed 2>/dev/null \| grep maofan`、`uci get luci.main.mediaurlbase` | `luci-theme-maofan` / `luci-app-maofan` / `maofan-data` 都在；`mediaurlbase=/luci-static/maofan`（默认主题），菜单「主页」是仪表盘 |
+| 主题 | `apk list --installed 2>/dev/null \| grep -E 'luci-theme|maofan'`、`uci get luci.main.mediaurlbase` | 只应有 `luci-theme-maofan`；`luci-theme-bootstrap` / `luci-theme-design` 已裁掉；`mediaurlbase=/luci-static/maofan`（默认主题），`luci-app-maofan` / `maofan-data` 都在，菜单「主页」是仪表盘 |
 | 面板灯 | `ls /sys/class/leds/`；`echo 0 > /sys/class/leds/green:power/brightness`、`echo 0 > /sys/class/leds/green:wlan/brightness` | 依次是 `green:power`(电源) `green:fiber`(光纤接入，PWM 通道 3) `green:wlan`(无线) `green:internet`(宽带) `green:phone`(电话) `red:los`(光信号) `green:wps`(WPS) `green:storage`(存储) `green:lan1`(2.5G) `green:lan2~4`(iTV/千兆口3/千兆口4)；灭 `green:power` 应灭「电源」位，灭 `green:wlan` 应灭「无线」位，灭 `green:fiber` 应灭「光纤接入」位（v1.0.11 修正了上游接反的两路 GPIO、`green:wps` 的线号以及两处名称，v1.0.12 补上 PWM 驱动的「光纤接入」灯）。13 盏里只有第 5 盏「光下联」由 FTTR 芯片硬件直连、不受软件控制 |
 
 ### 11.2 第一次进系统必做
@@ -718,7 +718,7 @@ ls /etc/init.d/daed /etc/config/daed /etc/init.d/lucky /etc/init.d/maofan-collec
 不会，校准在 `wlan` 分区（mtd4），流程未动它。ZWRT 启动时 `mt7915e` 先打印 `eeprom load fail`，随后 `zte-wlan-caldata` 从 mtd3(wlan) 的 JFFS2 caldata 提取 4K EEPROM 即正常；这是正常日志顺序。
 
 **Q9：这个固件里有什么？**
-内置 NaiLink/daed-router（test 分支试用，LuCI 面板 + eBPF 透明代理 + v2ray-geoip/geosite 规则库）、Lucky 3.5.0、maofan 主题 + 主页仪表盘（自有 fork，默认主题）、fwupdate（更新源已指向 `18110512616/g7615v2-xe-zwrt`，不再查上游默认的 `cnjn/immortalwrt`）、ttyd、DiskMan、openssh-sftp-server、中文 LuCI；不内置 PassWall / xray-core / 上游 dae / sing-box / WOL / UPnP / DDNS。详见仓库 README。
+内置 NaiLink/daed-router（test 分支试用，LuCI 面板 + eBPF 透明代理 + v2ray-geoip/geosite 规则库）、Lucky 3.5.0、maofan 主题 + 主页仪表盘（自有 fork，固件唯一内置主题、默认主题）、fwupdate（更新源已指向 `18110512616/g7615v2-xe-zwrt`，不再查上游默认的 `cnjn/immortalwrt`）、ttyd、DiskMan、openssh-sftp-server、中文 LuCI；不内置 PassWall / xray-core / 上游 dae / sing-box / WOL / UPnP / DDNS，也不内置上游 bootstrap / design 主题。详见仓库 README。
 
 **Q10：系统默认密码是什么？**
 ZWRT 默认 root 空密码（SSH 免密）；**刷完第一件事 `passwd` 设置密码**，别把管理口暴露到公网。
