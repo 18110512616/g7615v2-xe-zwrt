@@ -56,6 +56,18 @@ define Build/Prepare
 	mkdir -p $(PKG_BUILD_DIR)/root-daed
 	# 外层 .ipk 是 gzip tar（成员带 ./ 前缀），只取 data.tar.gz 解出根文件系统（control/postinst 不重放）
 	$(HOST_TAR) -xzOf $(DL_DIR)/$(PKG_SOURCE) ./data.tar.gz | $(HOST_TAR) -xzC $(PKG_BUILD_DIR)/root-daed
+	# ---- core state 目录权限补丁（v1.0.18）----
+	# 上游 init 顺序：mkdir /etc/daed → chmod 700 /etc/daed → daed prepare-luci → daed run。
+	# 而 /etc/daed/cores 是 prepare-luci 现建的（Go MkdirAll，默认 0755；ipk 内并不带
+	# /etc/daed 目录），于是 cores 永远不是 0700。daed 的 core manager 要求 core state
+	# 目录必须 0700，构造阶段直接 fatal："Core state unavailable: unsafe_core_state"，
+	# procd crash loop 10 次、2023 端口不监听（0.6.98 真机实测）。
+	# 补法：把 cores 挪进 init 的 mkdir/chmod 清单 —— 它先存在且 0700，prepare-luci 的
+	# MkdirAll 对已存在目录不改权限，检查即通过。
+	$(SED) 's#/etc/daed /var/log/daed /var/run/daed#/etc/daed /etc/daed/cores /var/log/daed /var/run/daed#' \
+		$(PKG_BUILD_DIR)/root-daed/etc/init.d/daed
+	grep -q '/etc/daed/cores' $(PKG_BUILD_DIR)/root-daed/etc/init.d/daed || \
+		{ echo "daed init: cores 权限补丁未命中（上游 init 脚本结构变了）" >&2; false; }
 endef
 
 define Build/Compile

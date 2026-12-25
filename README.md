@@ -17,7 +17,7 @@
 | `*-initramfs-mod.dtb` | 补丁后的 DTB，供核对 |
 | `SHA256SUMS.txt` | 全产物校验和 |
 
-固件内置：**NaiLink / daed-router（自有 fork，eBPF 透明代理，LuCI 面板「服务 → NaiLink」）+ `v2ray-geoip`/`v2ray-geosite` 规则库**、**Lucky 3.5.0（含官方 LuCI 面板：服务 → Lucky）**、**maofan 主题 + 主页仪表盘（自有 fork，唯一内置主题、首启默认主题）**、fwupdate（更新源已指向本仓库，见下）、ttyd、DiskMan、openssh-sftp-server。
+固件内置：**NaiLink / daed-router（自有 fork，eBPF 透明代理，LuCI 面板「服务 → NaiLink」）+ `v2ray-geoip`/`v2ray-geosite` 规则库**、**maofan 主题 + 主页仪表盘（自有 fork，唯一内置主题、首启默认主题）**、fwupdate（更新源已指向本仓库，见下）、ttyd、DiskMan、openssh-sftp-server。
 不内置：`PassWall`/`xray-core`、上游 `dae`、`sing-box` 等其他代理内核、网络唤醒 WOL、UPnP、动态 DNS DDNS — 见下方「内置 NaiLink」与版本记录。
 
 ## 用法
@@ -53,41 +53,6 @@ workflow 已开启 GitHub Actions 定时任务，每 **1 小时**检查一次 `f
 3. `flash_erase` 只碰 `0x280000` 一个块，且它吃的是**字节偏移**不是块号
 
 电信版真机实测记录与 `env_A`/`env_B` 生成工具：<https://github.com/mrhan2011/G7615v2>
-
-## 内置插件：Lucky（含 LuCI 面板）
-
-仓库 `packages/` 下 vendored 了 Lucky 官方仓库 `gdy666/luci-app-lucky` 的三个包（原样拷贝，只做了必要适配），由 workflow 的 **Vendor in-tree packages** 步骤复制进上游源码树参与编译：
-
-| 包 | 内容 |
-|---|---|
-| `lucky` | Lucky 3.5.0 aarch64 官方静态二进制（`/usr/bin/lucky`）+ `/etc/init.d/lucky` + `/etc/config/lucky` + `lucky-call` / `lucky-watchdog` 辅助脚本 |
-| `luci-app-lucky` | LuCI 面板（菜单：**服务 → Lucky**），概览 / 访问规则 / 维护三页：启停服务、改端口/安全入口/外网访问、备份还原、重置管理员、看诊断日志 |
-| `luci-i18n-lucky-zh-cn` | 简体中文语言包（由 luci.mk 翻译机制自动生成） |
-
-| 项 | 值 |
-|---|---|
-| 版本 | 核心 **3.5.0**（`lucky_3.5.0_Linux_arm64.tar.gz`），LuCI **3.0.0-r31** |
-| 安装位置 | 二进制 `/usr/bin/lucky`；辅助脚本 `/usr/libexec/lucky-call`、`lucky-watchdog`、`lucky-backup`、`lucky-diagnostics`、`lucky-luci-refresh` |
-| 配置目录 | `/etc/config/lucky.daji`（`uci get lucky.@lucky[0].configdir` 可改），Lucky 自己在该目录维护 `lucky_base.lkcf` 等 |
-| 服务开关 | `/etc/config/lucky`：`enabled`（默认 1）、`logger`、`watchdog`（意外退出自动恢复，默认 0） |
-| 后台 | 默认监听 `:16601`，也可在 LuCI「服务 → Lucky」里点“打开 Lucky 后台” |
-| 依赖 | `lua`、`libubus-lua`、`libuci-lua`、`luci-lib-nixio`、`luci-lib-jsonc`、`luci-lib-ip`、`rpcd-mod-file`（`LUCI_DEPENDS` 自动带入，体积都很小） |
-
-常用命令：
-
-```sh
-/etc/init.d/lucky status
-uci get lucky.@lucky[0].enabled            # 1=开机自启 0=不自启
-uci set lucky.@lucky[0].enabled=0 && uci commit lucky && /etc/init.d/lucky stop   # 关掉
-/usr/libexec/lucky-call status             # 面板同款状态查询
-```
-
-要点：
-
-- 启动命令是官方用法 `lucky -cd <配置目录>`（不是 `-c` 文件），procd 托管，异常退出自动拉起（`respawn 3600 5 5`）；
-- 之前自建包给 3.5.0 传了它不认识的 `-logLevel` 参数才导致崩溃循环，换成官方包后这个问题从根上消失（光猫现场验证：去掉该参数后 `:16601` 正常返回 200）；
-- 官方 `luci-app-lucky` 的 Makefile 用了较新 luci.mk 才有的 `Hooks/Prepare/Post`，本仓库固定的 `fxfall/luci` 版本没有这个钩子 → “资源加版本号重命名”那步不会执行，但菜单与前端引用保持原样（`lucky/config`），功能不受影响；`root/usr/libexec/` 三个脚本的 +x 位已直接写进 git，保证 `postinst` 里的 `lucky-luci-refresh` 能执行；
-- 第一次进 LuCI 若看不到菜单：同一标签页打开 `http://192.168.1.1/luci-static/lucky-menu-refresh.html` 刷新菜单即可（不用重新登录）。
 
 ## 内置 maofan 主题 + 仪表盘（自有 fork）
 
@@ -144,7 +109,7 @@ logread | grep -i daed
 
 `/etc/config/daed` 默认 `enabled=0`，刷完不会自动拉起空配置：进 LuCI「服务 → NaiLink」配好节点再启用。代理核心（mihomo / sing-box）随 NaiLink 维护流程在线拉取，固件内不打包。
 
-网络唤醒 wol、UPnP、动态 DNS 依旧不在固件内：唤醒不靠固件，端口映射与 DDNS 交给主路由 / Lucky 承担。
+网络唤醒 wol、UPnP、动态 DNS 依旧不在固件内：唤醒不靠固件，端口映射与 DDNS 交给主路由承担。
 
 ## 固件更新（LuCI「状态 → 固件更新」）
 
@@ -233,6 +198,12 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.18（test 分支试用）
+
+- **移除 Lucky（含官方 LuCI 面板）**：`packages/lucky`、`packages/luci-app-lucky` 整目录删除，`config` 三项改 `not set` 兜底，CI 正向断言删三项、反向断言与 manifest「应已裁掉」清单加 `lucky` / `luci-app-lucky` / `luci-i18n-lucky-zh-cn`。原因：Lucky 常驻约 59MB RSS，本机 408MB 内存无 swap，daed 加载 eBPF 需约 120MB 空闲峰值 —— 真机上出现过 Lucky 占着内存把 NaiLink 挤到起不来；反代 / 端口转发 / DDNS 交给主路由
+- **修 daed 起不来的真因（`unsafe_core_state`）**：上游 `openwrt/files/daed.init` 的顺序是 `mkdir /etc/daed` → `chmod 700 /etc/daed` → `daed prepare-luci`，而 `/etc/daed/cores` 是 `prepare-luci` 现建的（Go `MkdirAll`，默认 0755；ipk 内并不带 `/etc/daed` 目录），于是 cores 永远不是 0700。daed core manager 要求 core state 目录必须 0700，构造阶段直接 `fatal: Core state unavailable: unsafe_core_state` → procd crash loop 10 次、`:2023` 不监听、面板打不开。`packages/daed-router/Makefile` 解包后把 `cores` 挪进 init 的 `mkdir`/`chmod 700` 清单，并带 `grep -q /etc/daed/cores` 断言：上游改结构时构建直接失败，而不是静默出个起不来的固件
+- 同步：README 删 Lucky 章节；`docs/FLASH-XE.md` 验收步骤、备份清单、Q9、端口表去掉 16601
 
 ### v1.0.17（test 分支试用）
 

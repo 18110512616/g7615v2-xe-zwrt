@@ -243,9 +243,6 @@ jobs:
             CONFIG_CCACHE \
             CONFIG_PACKAGE_luci-app-fwupdate \
             CONFIG_PACKAGE_luci-app-ttyd \
-            CONFIG_PACKAGE_lucky \
-            CONFIG_PACKAGE_luci-app-lucky \
-            CONFIG_PACKAGE_luci-i18n-lucky-zh-cn \
             CONFIG_PACKAGE_luci-theme-maofan \
             CONFIG_PACKAGE_luci-app-maofan \
             CONFIG_PACKAGE_maofan-data \
@@ -280,6 +277,9 @@ jobs:
             CONFIG_PACKAGE_luci-app-upnp \
             CONFIG_PACKAGE_luci-app-ddns \
             CONFIG_PACKAGE_ddns-scripts-cloudflare \
+            CONFIG_PACKAGE_lucky \
+            CONFIG_PACKAGE_luci-app-lucky \
+            CONFIG_PACKAGE_luci-i18n-lucky-zh-cn \
             CONFIG_PACKAGE_luci-theme-bootstrap \
             CONFIG_PACKAGE_luci-theme-design \
             CONFIG_KERNEL_DEBUG_INFO_REDUCED ; do
@@ -323,11 +323,11 @@ jobs:
           cp -v "${SYS}" "release/${FWUP_IMG}"
           echo "fwimg=${FWUP_IMG}" >> "$GITHUB_OUTPUT"
           MF=$(ls zwrt/bin/targets/zte/zx279133/*.manifest | head -1)
-          for p in zte-fttrd luci-app-zte-fttr kmod-mt7915e luci-app-fwupdate daed-router luci-app-daed-router luci-app-lucky luci-i18n-lucky-zh-cn luci-theme-maofan luci-app-maofan maofan-data luci-app-ttyd; do
+          for p in zte-fttrd luci-app-zte-fttr kmod-mt7915e luci-app-fwupdate daed-router luci-app-daed-router luci-theme-maofan luci-app-maofan maofan-data luci-app-ttyd; do
             grep -q "^${p} " "$MF" && echo "manifest: ${p} 在固件内" || echo "::warning::manifest: ${p} 不在固件内"
           done
           # 已裁掉的包不该出现在 manifest 里
-          for p in dae luci-app-dae dae-geoip dae-geosite sing-box luci-app-passwall luci-i18n-passwall-zh-cn xray-core kmod-nft-tproxy kmod-nft-socket luci-app-wol etherwake luci-app-upnp miniupnpd luci-app-ddns ddns-scripts-cloudflare luci-theme-bootstrap luci-theme-design; do
+          for p in lucky luci-app-lucky luci-i18n-lucky-zh-cn dae luci-app-dae dae-geoip dae-geosite sing-box luci-app-passwall luci-i18n-passwall-zh-cn xray-core kmod-nft-tproxy kmod-nft-socket luci-app-wol etherwake luci-app-upnp miniupnpd luci-app-ddns ddns-scripts-cloudflare luci-theme-bootstrap luci-theme-design; do
             # miniupnpd 在 manifest 里带 nftables/iptables 后缀，用 [- ] 分隔符匹配
             grep -qE "^${p}([ -])" "$MF" && echo "::error::manifest: ${p} 应已裁掉却仍在固件内" || echo "manifest: ${p} 已裁掉"
           done
@@ -375,8 +375,8 @@ jobs:
             - 配置：`configs/g7615v2-xe.config`
             - 板型：`zte_g7615v2`（vid=77，256M SPI-NAND，kernel 16m@0x1700000 + ubi 216m@0x2700000）
             - 代理：内置自有 fork `NaiLink`（`daed-router`，eBPF 透明代理，LuCI 面板「服务 → NaiLink」）+ `v2ray-geoip`/`v2ray-geosite` 规则库；预编译 arm64 资产取自 `18110512616/NaiLink` Release
-            - 未集成：`PassWall`/`xray-core`、上游 `dae`、sing-box 等其他代理内核、网络唤醒 wol、UPnP、DDNS
-            - 反代/端口转发：内置 `Lucky` 3.5.0（面板 `:16601`）
+            - 启动修复：`daed` 起服务前确保 `/etc/daed/cores` 存在且 `0700`（否则 core manager 报 `unsafe_core_state` 直接 fatal）
+            - 未集成：`PassWall`/`xray-core`、上游 `dae`、sing-box 等其他代理内核、网络唤醒 wol、UPnP、DDNS、`Lucky`（反代/端口转发交给主路由）
             - 主题/仪表盘：内置 `maofan`（首启默认主题）+ 主页仪表盘（自有 fork）
 
             ### 产物说明
