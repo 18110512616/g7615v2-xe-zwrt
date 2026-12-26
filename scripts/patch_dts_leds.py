@@ -8,7 +8,7 @@
      2    光纤接入    green:fiber       PWM 通道 3    未声明      ➕ 补声明
      3    光信号      red:los           gpio1 11       los         ✅
      4    宽带        green:internet    gpio1 12       叫 pon      ⚠ 改名
-     5    光下联      —— 硬件直连，软件不可控 ——
+     5    光下联      green:fttr     &zx279201 1    ✅（上游已声明）
      6    2.5G口      green:lan1        gpio4 2        lan1        ✅
      7    iTV         green:lan2        gpio4 3        lan2        ✅
      8    千兆口3     green:lan3        gpio4 4        lan3        ✅
@@ -40,9 +40,11 @@
    注意 pwm 通道 1 被 cpu_regulator 占用（CPU 调压），通道 3 空闲可用；
    内核需 CONFIG_LEDS_PWM=y（上游 config-7.3 里是 not set，构建时打开）。
 
-最后一盏（第 5 盏「光下联」）确实不归软件管：把全部 green:*/red:*/mt76-*
-的 brightness 写 0 后它仍常亮，且 gpiochip0/2/3/4/5 所有可导出空闲脚、
-4 路 PWM 逐路试过都点不亮它——由 FTTR 硬件直接驱动，固件无法声明。
+最后一盏（第 5 盏「光下联」）在真机上是 FTTR 硬件直连：把全部 green:*/red:*/mt76-*
+的 brightness 写 0 后它仍常亮，且 gpiochip0/2/3/4/5 所有可导出空闲脚、4 路 PWM
+逐路试过都点不亮它。上游 fxfall/ZWRT@next 后来（2026-12）补了 led-fttr 节点
+（function = "fttr"，gpios = <&zx279201 1 ...>，走 FTTR 控制器自己的 GPIO），
+属于新增能力，脚本只做「保留 + 与已修正灯脚不冲突」的检查，不再断言它不存在。
 
 脚本幂等：已改过的文件再跑一遍会直接跳过。
 """
@@ -172,7 +174,16 @@ def main():
     assert "led_fiber: led-fiber {" in text, "缺少 led-fiber 节点（光纤接入灯）"
     assert re.search(r'function = "fiber";', text), "光纤接入灯 function 缺失"
     assert "pwms = <&pwm 3 1000000 0>;" in text, "光纤接入灯未指向 &pwm 通道 3"
-    assert 'function = "fttr";' not in text, "不应声明 fttr 灯（硬件直连，不受控）"
+    # 第 5 盏「光下联」：上游 2026-12 起声明了 led-fttr（&zx279201），保留上游定义；
+    # 只要求它不占用我们改过的三盏灯的脚（gpio1 6 / gpio1 13 / gpio0 6）。
+    if 'function = "fttr";' in text:
+        m = re.search(r'function = "fttr";\s*\n\s*gpios = <([^>]+)>;', text)
+        pins = m.group(1).strip() if m else "未取到 gpios"
+        for ours in (POWER_PIN, WLAN_PIN, WPS_PIN_NEW):
+            assert ours.replace("&", "") not in pins, f"fttr 灯与已修正灯脚冲突：{pins}"
+        print(f"fttr：上游已声明光下联灯（{pins}），不冲突，保留")
+    else:
+        print("fttr：上游未声明光下联灯（旧版行为，硬件直连常亮），跳过")
 
     if text == orig:
         print("全部已是修正后状态，文件未改动")

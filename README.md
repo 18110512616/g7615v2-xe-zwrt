@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.14**
+- 版本：**v1.0.15**
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -176,7 +176,7 @@ uci show fwupdate                       # 确认 repo 已指向本仓库
 - 第 2 盏「光纤接入」不归 `gpio-leds` 管，而是挂在 **PWM** 上：把 4 路 PWM 逐个打开，只有 `pwmchip0/pwm3` 能点亮它（占空比 0% 灭、100% 亮，1 kHz 肉眼不闪）。上游 dts 完全没声明这盏，所以补一个 `pwm-leds` 节点接管；PWM 通道 1 是 CPU 调压（`cpu_regulator`），不能碰
 - 第 5 盏「光下联」软件确实点不亮：全部 `green:*` / `red:*` / `mt76-*` 的 `brightness` 写 0 时它仍常亮；再把 `gpiochip0/2/3/4/5` 上所有可导出的空闲脚逐组拉低、4 路 PWM 也逐个试过，都不亮 → 由 FTTR 芯片硬件直连驱动，固件无法声明
 - `lan1` 不能改名：上游 `01_leds` 和 `99-zte-leds-sync` 靠 `*:lan1` 找设备做 netdev 绑定，改了名 2.5G 口的灯就不跟链路走了
-- CI 两头都断言：打补丁后检查 dts 里的 `function = "internet"/"storage"`、`led-wps` 的 `gpio0 6`、`pwm-leds` 与 `pwms = <&pwm 3 1000000 0>`，并确认内核 `config-7.3` 已打开 `CONFIG_LEDS_PWM=y`；出包后由 `scripts/check_dtb_leds.py` 直接解析 `-mod.dtb` 的 FDT 结构块（复用 `fit_patch` 解析器），校验 `led-power=gpio1 6`、`led-wlan=gpio1 13`、`led-wps=gpio0 6`、六个 function 名（含 `fiber`）与 `pwm-leds` 节点，并反向断言没有凭空声明的 `fttr` 灯，任何一条不符直接编译失败。之所以不 `dtc` 反编译成文本再 grep：FDT 不保留源码 label（如 `led_power:`），反编译后节点只剩 `led-power`，按 label 文本匹配会永远落空误判
+- CI 两头都断言：打补丁后检查 dts 里的 `function = "internet"/"storage"`、`led-wps` 的 `gpio0 6`、`pwm-leds` 与 `pwms = <&pwm 3 1000000 0>`，并确认内核 `config-7.3` 已打开 `CONFIG_LEDS_PWM=y`；出包后由 `scripts/check_dtb_leds.py` 直接解析 `-mod.dtb` 的 FDT 结构块（复用 `fit_patch` 解析器），校验 `led-power=gpio1 6`、`led-wlan=gpio1 13`、`led-wps=gpio0 6`、六个 function 名（含 `fiber`）与 `pwm-leds` 节点，`fttr` 灯（第 5 盏「光下联」）若上游声明则原样保留、只校验它没抢占 `led-power`/`led-wlan`/`led-wps` 的控制器与线号，任何一条不符直接编译失败。之所以不 `dtc` 反编译成文本再 grep：FDT 不保留源码 label（如 `led_power:`），反编译后节点只剩 `led-power`，按 label 文本匹配会永远落空误判
 
 现场临时核对（不用重刷也行）：
 
@@ -223,6 +223,12 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.15
+
+- **容忍上游新增 `led-fttr`，修 `Patch board DTS` 断言中断**：`fxfall/ZWRT@next` 给第 5 盏「光下联」补了节点（`led-fttr` / `function = "fttr"` / `gpios = <&zx279201 1>`，走 FTTR 控制器自己的 GPIO）。`scripts/patch_dts_leds.py` 原先硬断言「不得声明 fttr 灯」、`scripts/check_dtb_leds.py` 出包后又反向断言没有 fttr，于是打补丁步骤直接 `AssertionError: 不应声明 fttr 灯（硬件直连，不受控）`，main 每小时定时构建从 12-26 00:06 起连续 4 次（4~5 分钟）都挂在这一步
+- 现在两个脚本都改为「保留上游声明 + 校验不抢占已修正灯脚」：power=`gpio@10d10040` line 6、wlan=`gpio@10d10040` line 13、wps=`gpio@10d10000` line 6；若上游以后把 `fttr` 挪到这三盏的脚上、或只给 `function` 不给节点，构建/出包校验都会失败
+- 验证：用上游 `next` 的 dts 实跑 `patch_dts_leds.py`（首次全部命中、二次幂等）；用 v1.0.14 产物 `-initramfs-mod.dtb` 跑 `check_dtb_leds.py` 回归通过，并注入 4 种 fttr 形态（不冲突 / 抢 power / 抢 wlan / 抢 wps）与「有 function 无节点」逐一核对判定
 
 ### v1.0.14
 

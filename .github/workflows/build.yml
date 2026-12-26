@@ -136,7 +136,7 @@ jobs:
           #   2) WPS 线号差一位：上游 gpio0 5 点不亮，真机 WPS = gpio0 6（GPIO 518）
           #   3) pon / usb 名字与丝印不符：面板写「宽带」「存储」
           #   4) 「光纤接入」不挂 GPIO，由 pwm@14f10000 通道 3 调光驱动，上游未声明
-          # 只有「光下联」由 FTTR 硬件直连，软件无法控制
+          #   5) 第 5 盏「光下联」上游 2026-12 起声明了 led-fttr（&zx279201），脚本只保留并校验不抢占上面三盏
           DTS=zwrt/target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-g7615v2.dts
           test -f "$DTS" || { echo "::error::找不到 $DTS"; exit 1; }
           python3 scripts/patch_dts_leds.py "$DTS"
