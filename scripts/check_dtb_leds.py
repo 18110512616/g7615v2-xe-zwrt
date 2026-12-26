@@ -13,7 +13,8 @@
     宽带  led-pon    function internet（GPIO gpio1 12 不变）
     存储  led-usb    function storage（GPIO gpio0 13 不变）
     光纤  led-fiber  pwm-leds 通道 3，function fiber
-    光下联 硬件直连，固件不得声明 function fttr。
+    光下联  led-fttr   &zx279201 1  function fttr（上游 2026-12 起声明，保留；
+            只要求不抢占 power/wlan/wps 的控制器与线号）
 """
 
 import struct
@@ -102,8 +103,24 @@ def main():
     if "pwm-leds" not in compatibles:
         failures.append("DTB 缺少 pwm-leds 节点（光纤接入灯）")
 
-    if "fttr" in functions:
-        failures.append("DTB 不应声明 fttr 灯（硬件直连不可控）")
+    # 第 5 盏「光下联」：上游自 2026-12 起声明 led-fttr（&zx279201 1，FTTR 控制器自己的
+    # GPIO），保留上游定义；只要求它不抢占已修正的三盏灯的控制器 + 线号。
+    fttr_nodes = by_name.get("led-fttr", [])
+    taken = {"10d10040": {6: "led-power", 13: "led-wlan"}, "10d10000": {6: "led-wps"}}
+    for node in fttr_nodes:
+        cells = gpio_cells(node)
+        if cells is None:
+            continue
+        phandle, line, _flags = cells
+        ctrl = phandle_map.get(phandle)
+        ctrl_name = ctrl.name if ctrl else f"phandle={phandle}"
+        print(f"  {'led-fttr':12} gpios=({phandle}, {line}) controller={ctrl_name} function=fttr")
+        for addr, lines in taken.items():
+            if addr in ctrl_name and line in lines:
+                failures.append(
+                    f"led-fttr 抢用了 {lines[line]} 的灯脚（{ctrl_name} line {line}）")
+    if "fttr" in functions and not fttr_nodes:
+        failures.append("DTB 声明了 function=fttr 但找不到 led-fttr 节点")
 
     print("  已声明 function: " + ", ".join(sorted(functions)))
 

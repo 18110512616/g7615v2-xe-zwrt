@@ -151,7 +151,7 @@ uci show fwupdate                       # 确认 repo 已指向本仓库
 - 第 2 盏「光纤接入」不归 `gpio-leds` 管，而是挂在 **PWM** 上：把 4 路 PWM 逐个打开，只有 `pwmchip0/pwm3` 能点亮它（占空比 0% 灭、100% 亮，1 kHz 肉眼不闪）。上游 dts 完全没声明这盏，所以补一个 `pwm-leds` 节点接管；PWM 通道 1 是 CPU 调压（`cpu_regulator`），不能碰
 - 第 5 盏「光下联」软件确实点不亮：全部 `green:*` / `red:*` / `mt76-*` 的 `brightness` 写 0 时它仍常亮；再把 `gpiochip0/2/3/4/5` 上所有可导出的空闲脚逐组拉低、4 路 PWM 也逐个试过，都不亮 → 由 FTTR 芯片硬件直连驱动，固件无法声明
 - `lan1` 不能改名：上游 `01_leds` 和 `99-zte-leds-sync` 靠 `*:lan1` 找设备做 netdev 绑定，改了名 2.5G 口的灯就不跟链路走了
-- CI 两头都断言：打补丁后检查 dts 里的 `function = "internet"/"storage"`、`led-wps` 的 `gpio0 6`、`pwm-leds` 与 `pwms = <&pwm 3 1000000 0>`，并确认内核 `config-7.3` 已打开 `CONFIG_LEDS_PWM=y`；出包后由 `scripts/check_dtb_leds.py` 直接解析 `-mod.dtb` 的 FDT 结构块（复用 `fit_patch` 解析器），校验 `led-power=gpio1 6`、`led-wlan=gpio1 13`、`led-wps=gpio0 6`、六个 function 名（含 `fiber`）与 `pwm-leds` 节点，并反向断言没有凭空声明的 `fttr` 灯，任何一条不符直接编译失败。之所以不 `dtc` 反编译成文本再 grep：FDT 不保留源码 label（如 `led_power:`），反编译后节点只剩 `led-power`，按 label 文本匹配会永远落空误判
+- CI 两头都断言：打补丁后检查 dts 里的 `function = "internet"/"storage"`、`led-wps` 的 `gpio0 6`、`pwm-leds` 与 `pwms = <&pwm 3 1000000 0>`，并确认内核 `config-7.3` 已打开 `CONFIG_LEDS_PWM=y`；出包后由 `scripts/check_dtb_leds.py` 直接解析 `-mod.dtb` 的 FDT 结构块（复用 `fit_patch` 解析器），校验 `led-power=gpio1 6`、`led-wlan=gpio1 13`、`led-wps=gpio0 6`、六个 function 名（含 `fiber`）与 `pwm-leds` 节点，`fttr` 灯（第 5 盏「光下联」）若上游声明则原样保留、只校验它没抢占 `led-power`/`led-wlan`/`led-wps` 的控制器与线号，任何一条不符直接编译失败。之所以不 `dtc` 反编译成文本再 grep：FDT 不保留源码 label（如 `led_power:`），反编译后节点只剩 `led-power`，按 label 文本匹配会永远落空误判
 
 现场临时核对（不用重刷也行）：
 
@@ -203,6 +203,7 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 
 - **daed-router 升到 NaiLink 0.6.100**：`packages/daed-router/Makefile` 的 `PKG_VERSION` 由 `0.6.98` 提到 `0.6.100`（资产名 `daed-router-0.6.100-aarch64_cortex-a53.ipk`，21.4MB，Release `openwrt-v0.6.100` 已正式发布）
 - **cores 权限修复上移到上游**：0.6.100 的 `daed.init` 第 48-49 行已原生把 `/etc/daed/cores` 并进 `mkdir` / `chmod 700` 清单（首启 `unsafe_core_state` 从根上修掉）。固件打包层的 sed 补丁保留作旧包兜底 —— 对新 init 不再命中（sed 未命中不报错），随后的 `grep -q /etc/daed/cores` 断言对两种形态都成立，仍能在上游改结构时让构建失败
+- **修上游 DTS 新增 `led-fttr` 导致的构建中断**：`fxfall/ZWRT@next` 给第 5 盏「光下联」补了节点（`led-fttr` / `function = "fttr"` / `gpios = <&zx279201 1>`，走 FTTR 控制器自己的 GPIO）。`scripts/patch_dts_leds.py` 原先硬断言「不得声明 fttr 灯」、`scripts/check_dtb_leds.py` 出包后又反向断言没有 fttr，于是 `Patch board DTS` 步骤直接 AssertionError —— main 分支每小时定时构建从 12-26 00:06 起连续 4 次都挂在这一步。现在两个脚本改为「保留上游声明 + 校验不抢占已修正灯脚（power=gpio1 6 / wlan=gpio1 13 / wps=gpio0 6）」，本地用上游 next 的 dts 实跑通过且幂等
 - 同步：`.config` 注释里的资产来源标签改为 `openwrt-v0.6.100`
 
 ### v1.0.18（test 分支试用）
