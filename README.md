@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.17**（test 分支试用 NaiLink）
+- 版本：**v1.0.19**（test 分支试用 NaiLink）
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -84,7 +84,7 @@ test 分支上代理由自有 fork **NaiLink**（`daed-router`，eBPF 透明代�
 
 | 包 | 作用 |
 |---|---|
-| `daed-router` | 静态链接 Go 后端 `daed` + `btf-probe` + `luci-proxy` + 维护脚本，预编译资产取自 NaiLink Release `openwrt-v0.6.98` |
+| `daed-router` | 静态链接 Go 后端 `daed` + `btf-probe` + `luci-proxy` + 维护脚本，预编译资产取自 NaiLink Release `openwrt-v0.6.100` |
 | `luci-app-daed-router` | LuCI 面板（服务 → NaiLink）、rpcd 接口、cgi 与前端视图 |
 | `ca-bundle` / `jshn` / `jsonfilter` / `uclient-fetch` | TLS 根证书与 JSON / 取数基础依赖 |
 | `kmod-sched-core` / `kmod-sched-bpf` / `kmod-veth` | eBPF 调度与虚拟网卡依赖 |
@@ -198,6 +198,12 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.19（test 分支试用）
+
+- **daed-router 升到 NaiLink 0.6.100**：`packages/daed-router/Makefile` 的 `PKG_VERSION` 由 `0.6.98` 提到 `0.6.100`（资产名 `daed-router-0.6.100-aarch64_cortex-a53.ipk`，21.4MB，Release `openwrt-v0.6.100` 已正式发布）
+- **cores 权限修复上移到上游**：0.6.100 的 `daed.init` 第 48-49 行已原生把 `/etc/daed/cores` 并进 `mkdir` / `chmod 700` 清单（首启 `unsafe_core_state` 从根上修掉）。固件打包层的 sed 补丁保留作旧包兜底 —— 对新 init 不再命中（sed 未命中不报错），随后的 `grep -q /etc/daed/cores` 断言对两种形态都成立，仍能在上游改结构时让构建失败
+- 同步：`.config` 注释里的资产来源标签改为 `openwrt-v0.6.100`
 
 ### v1.0.18（test 分支试用）
 

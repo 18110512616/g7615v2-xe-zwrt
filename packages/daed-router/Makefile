@@ -14,7 +14,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=daed-router
-PKG_VERSION:=0.6.98
+PKG_VERSION:=0.6.100
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT AGPL-3.0-only
 PKG_MAINTAINER:=18110512616
@@ -64,6 +64,9 @@ define Build/Prepare
 	# procd crash loop 10 次、2023 端口不监听（0.6.98 真机实测）。
 	# 补法：把 cores 挪进 init 的 mkdir/chmod 清单 —— 它先存在且 0700，prepare-luci 的
 	# MkdirAll 对已存在目录不改权限，检查即通过。
+	# v1.0.19 起改用 0.6.100：上游 init 第 48-49 行已原生把 /etc/daed/cores 并进
+	# mkdir/chmod 清单，上面这条 sed 只对旧包兜底（未命中是正常的），下面的 grep
+	# 断言对新旧两种 init 形态都成立 —— 换包后若上游又把 cores 拿掉，构建直接失败。
 	$(SED) 's#/etc/daed /var/log/daed /var/run/daed#/etc/daed /etc/daed/cores /var/log/daed /var/run/daed#' \
 		$(PKG_BUILD_DIR)/root-daed/etc/init.d/daed
 	grep -q '/etc/daed/cores' $(PKG_BUILD_DIR)/root-daed/etc/init.d/daed || \
