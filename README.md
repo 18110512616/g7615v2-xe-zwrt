@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.15**
+- 版本：**v1.0.16**
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -223,6 +223,10 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.16
+
+- **启动前收拢 Lucky 配置目录权限，修 LuCI 面板 `Cannot safely read base configuration`**：现场升级/残留的旧配置目录是 0755、基础配置 0644，而 luci-app-lucky 后端按 root 独占（目录 0700、`lucky_base.lkcf`/`admin.toml` 0600）做安全校验，不达标就拒读，面板卡在「运行中」但加载报错。`packages/lucky/files/lucky.init` 在启动实例前 `chown -R root:root`、目录 `chmod 700`、基础配置 `chmod 600`；umask 077 只管新建项，已有目录不会被它改权限，所以必须显式收拢。迁移锁 `.admin.*` 的兼容核心校验逻辑保持不变，未在 init 里自动删除。
 
 ### v1.0.15
 

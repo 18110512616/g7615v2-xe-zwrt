@@ -41,6 +41,13 @@ start_instance() {
 		logger -t lucky -p daemon.err "Cannot safely load administrator configuration. Check the core version and file type."
 		return 1
 	fi
+	# LuCI 后端按 root 独占做安全校验：目录 0700、基础配置 0600。umask 077 只影响新建项，
+	# 升级/残留的旧目录可能是 0755、旧文件 0644，会被后端判 unsafe 拒读（面板报
+	# "Cannot safely read base configuration"），这里在启动前统一收拢权限。
+	chown -R root:root "$config_dir" 2>/dev/null
+	chmod 700 "$config_dir"
+	[ -f "$config_dir/lucky_base.lkcf" ] && chmod 600 "$config_dir/lucky_base.lkcf"
+	[ -f "$config_dir/admin.toml" ] && chmod 600 "$config_dir/admin.toml"
 	# A compatible core must be able to start in recovery mode even when
 	# admin.toml has been lost. Never let a downgrade silently bypass it.
 	for marker in "$config_dir/admin.toml" "$config_dir"/.admin.* "$config_dir"/.admin-* "$config_dir"/admin.toml.*; do
