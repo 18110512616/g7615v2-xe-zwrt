@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.16**
+- 版本：**v1.0.17**
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -223,6 +223,10 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.17
+
+- **补首启时序缺口：核心落地配置后二次收拢 Lucky 权限**：v1.0.16 的收拢在核心启动前执行，而首次启动时 `lucky_base.lkcf` 还不存在，核心随后按宽权限（0666）新建，启动前 `chmod 600` 跳过了这个文件，LuCI 后端仍按 root 独占判 unsafe 拒读。`lucky.init` 在 `procd` 拉起实例后，后台等待基础配置落盘（最多 10 秒），再 `chown -R root:root`、目录 0700、`lucky_base.lkcf`/`admin.toml` 0600；覆盖首启新建这一段，重启已有文件的收拢仍由启动前段完成。
 
 ### v1.0.16
 

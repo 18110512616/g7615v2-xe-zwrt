@@ -66,6 +66,21 @@ start_instance() {
 	[ "$logger_enabled" -eq 1 ] && procd_set_param stdout 1
 	procd_set_param file /etc/config/lucky
 	procd_close_instance
+	# 首启时基础配置文件还不存在，启动前的收拢赶不上核心新建文件；
+	# 核心落地后会按宽权限生成 lucky_base.lkcf（0666），被后端判 unsafe。
+	# 这里后台等待配置落盘后二次收拢，覆盖首启新建这一段时序。
+	(
+		i=1
+		while [ "$i" -le 10 ]; do
+			[ -f "$config_dir/lucky_base.lkcf" ] || [ -f "$config_dir/admin.toml" ] && break
+			sleep 1
+			i=$((i + 1))
+		done
+		chown -R root:root "$config_dir" 2>/dev/null
+		chmod 700 "$config_dir"
+		[ -f "$config_dir/lucky_base.lkcf" ] && chmod 600 "$config_dir/lucky_base.lkcf"
+		[ -f "$config_dir/admin.toml" ] && chmod 600 "$config_dir/admin.toml"
+	) &
 }
 
 start_service() {
