@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.18**
+- 版本：**v1.0.19**
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -17,8 +17,8 @@
 | `*-initramfs-mod.dtb` | 补丁后的 DTB，供核对 |
 | `SHA256SUMS.txt` | 全产物校验和 |
 
-固件内置：**PassWall（LuCI 面板 + `xray-core` 核心 + `v2ray-geoip`/`v2ray-geosite` 规则库）**、**Lucky 3.5.0（含官方 LuCI 面板：服务 → Lucky）**、**WireGuard 服务端（`wg0`，手机/笔记本连回家）**、fwupdate（更新源已指向本仓库，见下）、ttyd、DiskMan、openssh-sftp-server。
-不内置：`dae`（eBPF，v1.0.10 起整套替换为 PassWall）、`sing-box` 等其他代理内核、网络唤醒 WOL、UPnP、动态 DNS DDNS — 见下方「内置 PassWall」与 v1.0.10 / v1.0.6 记录。
+固件内置：**PassWall（LuCI 面板 + `xray-core` 核心 + `v2ray-geoip`/`v2ray-geosite` 规则库）**、**Mdns 0.1.19（DDNS / 反向代理 / ACME，含 LuCI 面板：服务 → Mdns）**、**WireGuard 服务端（`wg0`，手机/笔记本连回家）**、fwupdate（更新源已指向本仓库，见下）、ttyd、DiskMan、openssh-sftp-server。
+不内置：`dae`（eBPF，v1.0.10 起整套替换为 PassWall）、`sing-box` 等其他代理内核、网络唤醒 WOL、UPnP、独立的 `ddns-scripts`（DDNS 由内置 Mdns 承担）— 见下方「内置 PassWall」与 v1.0.10 / v1.0.6 记录。
 
 ## 用法
 
@@ -54,40 +54,41 @@ workflow 已开启 GitHub Actions 定时任务，每 **1 小时**检查一次 `f
 
 电信版真机实测记录与 `env_A`/`env_B` 生成工具：<https://github.com/mrhan2011/G7615v2>
 
-## 内置插件：Lucky（含 LuCI 面板）
+## 内置插件：Mdns（含 LuCI 面板）
 
-仓库 `packages/` 下 vendored 了 Lucky 官方仓库 `gdy666/luci-app-lucky` 的三个包（原样拷贝，只做了必要适配），由 workflow 的 **Vendor in-tree packages** 步骤复制进上游源码树参与编译：
+v1.0.19 起固件内置自研 **Mdns** 0.1.19（轻量 DDNS / 域名反向代理 / ACME 证书），整套替换掉原来的 Lucky。
+`packages/` 下 vendored 两个包，由 workflow 的 **Vendor in-tree packages** 步骤复制进上游源码树参与编译：
 
 | 包 | 内容 |
 |---|---|
-| `lucky` | Lucky 3.5.0 aarch64 官方静态二进制（`/usr/bin/lucky`）+ `/etc/init.d/lucky` + `/etc/config/lucky` + `lucky-call` / `lucky-watchdog` 辅助脚本 |
-| `luci-app-lucky` | LuCI 面板（菜单：**服务 → Lucky**），概览 / 访问规则 / 维护三页：启停服务、改端口/安全入口/外网访问、备份还原、重置管理员、看诊断日志 |
-| `luci-i18n-lucky-zh-cn` | 简体中文语言包（由 luci.mk 翻译机制自动生成） |
+| `mdns` | 上游 Release 的 aarch64 裸二进制（`/usr/bin/mdns`，Vue3 后台已 `go:embed` 进去）+ `/etc/init.d/mdns` + `/etc/config/mdns` |
+| `luci-app-mdns` | LuCI 面板（菜单：**服务 → Mdns**）：服务开关、后台端口、运行状态、一键打开面板 |
 
 | 项 | 值 |
 |---|---|
-| 版本 | 核心 **3.5.0**（`lucky_3.5.0_Linux_arm64.tar.gz`），LuCI **3.0.0-r31** |
-| 安装位置 | 二进制 `/usr/bin/lucky`；辅助脚本 `/usr/libexec/lucky-call`、`lucky-watchdog`、`lucky-backup`、`lucky-diagnostics`、`lucky-luci-refresh` |
-| 配置目录 | `/etc/config/lucky.daji`（`uci get lucky.@lucky[0].configdir` 可改），Lucky 自己在该目录维护 `lucky_base.lkcf` 等 |
-| 服务开关 | `/etc/config/lucky`：`enabled`（默认 1）、`logger`、`watchdog`（意外退出自动恢复，默认 0） |
-| 后台 | 默认监听 `:16601`，也可在 LuCI「服务 → Lucky」里点“打开 Lucky 后台” |
-| 依赖 | `lua`、`libubus-lua`、`libuci-lua`、`luci-lib-nixio`、`luci-lib-jsonc`、`luci-lib-ip`、`rpcd-mod-file`（`LUCI_DEPENDS` 自动带入，体积都很小） |
+| 版本 | **0.1.19**（`mdns-linux-arm64`，`PKG_HASH` 对齐 Release 的 `SHA256SUMS.txt`） |
+| 安装位置 | 二进制 `/usr/bin/mdns`（无额外运行库依赖，纯静态 Go） |
+| 配置文件 | `/etc/mdns/mdns.json`（目录 0700、文件 0600），`uci get mdns.main.conf` 可改 |
+| 服务开关 | `/etc/config/mdns`：`enabled`（默认 1）、`port`（默认 8888）、`conf` |
+| 首启 | `/etc/uci-defaults/90-mdns` 自动 `enable` + `restart`（固件预装包不跑 postinst，靠这个兜底），执行后自删 |
+| 后台 | 默认 `:8888`，账号 `666` / `666`（首次务必改） |
+| 反向代理 | 规则默认监听 `:9999`；v0.1.19 起已启用的反代端口会**自动写入 fw4 wan 放行**（UCI 规则名 `mdns-auto-<端口>`），关规则自动撤销 |
+| 内存 | 首启 `VmRSS` ≈ 14.7 MB（`VmHWM` 同值，长跑不涨），init 带 `GOGC=50` + `GOMEMLIMIT=48MiB` |
 
 常用命令：
 
 ```sh
-/etc/init.d/lucky status
-uci get lucky.@lucky[0].enabled            # 1=开机自启 0=不自启
-uci set lucky.@lucky[0].enabled=0 && uci commit lucky && /etc/init.d/lucky stop   # 关掉
-/usr/libexec/lucky-call status             # 面板同款状态查询
+/etc/init.d/mdns status
+uci get mdns.main.enabled                                  # 1=开机自启 0=不自启
+uci set mdns.main.port=8888 && uci commit mdns && /etc/init.d/mdns restart
 ```
 
 要点：
 
-- 启动命令是官方用法 `lucky -cd <配置目录>`（不是 `-c` 文件），procd 托管，异常退出自动拉起（`respawn 3600 5 5`）；
-- 之前自建包给 3.5.0 传了它不认识的 `-logLevel` 参数才导致崩溃循环，换成官方包后这个问题从根上消失（光猫现场验证：去掉该参数后 `:16601` 正常返回 200）；
-- 官方 `luci-app-lucky` 的 Makefile 用了较新 luci.mk 才有的 `Hooks/Prepare/Post`，本仓库固定的 `fxfall/luci` 版本没有这个钩子 → “资源加版本号重命名”那步不会执行，但菜单与前端引用保持原样（`lucky/config`），功能不受影响；`root/usr/libexec/` 三个脚本的 +x 位已直接写进 git，保证 `postinst` 里的 `lucky-luci-refresh` 能执行；
-- 第一次进 LuCI 若看不到菜单：同一标签页打开 `http://192.168.1.1/luci-static/lucky-menu-refresh.html` 刷新菜单即可（不用重新登录）。
+- 二进制是**预编译产物**：固件编译时不联网构建 Go 工程，只做下载 + 装盘；升级只改 `packages/mdns/Makefile` 的 `PKG_VERSION` / `PKG_HASH`；
+- 只提供 `aarch64` / `x86_64` / `mipsel` 三个架构（与上游 Release 一致），`DEPENDS` 已限定，其他架构不会误选；
+- 原来的 Lucky（`lucky` / `luci-app-lucky` / `luci-i18n-lucky-zh-cn` 三包、`:16601` 后台、`/etc/config/lucky.daji`）在 v1.0.19 已全部移除，workflow 的反向断言把「lucky 还在 manifest 里」当失败处理；
+- Lucky 的配置是 `.lkcf` 私有二进制，**不能导入 Mdns**，DDNS / 反代 / 证书要在 Mdns 面板里重建。
 
 ## 内置 WireGuard 服务端（连回家）
 
@@ -114,7 +115,7 @@ wg-client -l                          # 列出已有客户端与分配到的地�
 要点与坑：
 
 - **必须有公网可达的入口**：本机若是二级路由（WAN 侧是私网），要在**上游路由器**上把 UDP 51820 映射到本机的 WAN IP；本固件的放行规则只管本机这一跳。
-- 出口 IP 会变就用 Lucky 配 DDNS，把域名填进 `wg-client` 第二个参数（或写进 `/etc/wireguard/endpoint`）。
+- 出口 IP 会变就用 Mdns 配 DDNS，把域名填进 `wg-client` 第二个参数（或写进 `/etc/wireguard/endpoint`）。
 - 客户端 `AllowedIPs = 0.0.0.0/0, ::/0` 是「全局走回家」，想只访问内网就改成 `192.168.1.0/24, 192.168.9.0/24`。
 - 首启脚本见到任何已有 `proto='wireguard'` 接口就整段跳过，不覆盖你手工/LuCI 建的配置；想重来：删掉 `/etc/wireguard/.seeded` 再跑 `sh /etc/uci-defaults/90-wg-server`。
 - 改端口：`uci set network.wg0.listen_port=xxx` + `uci set firewall.wg_listen.dest_port=xxx` + `uci commit` + `ifup wg0` + `/etc/init.d/firewall reload`。
@@ -165,7 +166,7 @@ logread | grep -i passwall
 
 `/etc/config/passwall` 默认 `enabled=0`，刷完不会自动拉起空配置：进 LuCI「服务 → PassWall」配好节点再启用。
 
-网络唤醒 wol、UPnP、动态 DNS 依旧不在固件内：唤醒不靠固件，端口映射与 DDNS 交给主路由 / Lucky 承担。
+网络唤醒 wol、UPnP 依旧不在固件内：唤醒不靠固件，端口映射交给主路由；DDNS 与反代由内置的 Mdns 承担。
 
 ## 固件更新（LuCI「状态 → 固件更新」）
 
@@ -254,6 +255,30 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.19
+
+- **Lucky 整套换成自研 Mdns**（`packages/lucky`、`packages/luci-app-lucky` 共 26 个文件删除）：
+  - 新增 `packages/mdns`（`PKG_VERSION:=0.1.19`）：从 `18110512616/mdns` 的 Release 取裸 ELF，
+    `PKG_HASH` 对齐 `SHA256SUMS.txt`（arm64 `f7c2572…`、amd64 `899b111…`、mipsle `1e3cf33…`），
+    `Build/Prepare` 直接 `$(CP)` 到 build 目录（没有压缩包、不联网构建 Go），装 `/usr/bin/mdns` +
+    `/etc/init.d/mdns` + `/etc/config/mdns`（conffile）+ `/etc/uci-defaults/90-mdns`
+    （首启 `enable` + `restart`——固件预装的包不会跑 postinst，靠 uci-defaults 兜底）
+  - 新增 `packages/luci-app-mdns`（`LUCI_PKGARCH:=all`）：`htdocs/.../view/mdns/overview.js` +
+    `menu.d`（服务 → Mdns）+ `rpcd/acl.d`，依赖 `+mdns +luci-base +rpcd-mod-file`；
+    `include $(TOPDIR)/feeds/luci/luci.mk`，并在其后**显式定义 install**（不依赖 fxfall/luci 旧分支的默认 root/htdocs 行为），
+    落盘路径与权限（JS 0644、menu/acl 0644、init/播种脚本 0755）已用 buildroot 存根实测
+  - 默认端口：管理面板 `:8888`（原 Lucky `:16601`），反向代理 `:9999`；反代端口由 Mdns 自己写入 fw4
+    放行（v0.1.19 的「自动放行端口」），不再手工维护防火墙规则
+  - 内存：首启 `VmRSS` ≈ 14.7 MB，init 带 `GOGC=50` + `GOMEMLIMIT=48MiB`
+- `configs/g7615v2-xe.config` 第 7 节由 `lucky` / `luci-app-lucky` / `luci-i18n-lucky-zh-cn` 换成
+  `CONFIG_PACKAGE_mdns=y` / `CONFIG_PACKAGE_luci-app-mdns=y`
+- workflow 同步：正向断言三项 Lucky 换成 `mdns` / `luci-app-mdns` 两项；manifest 正向把 `luci-app-lucky`
+  换成 `mdns` + `luci-app-mdns`；**反向断言新增 `lucky` / `luci-app-lucky`**（残留即报错）；
+  Release 说明改为「反代 / DDNS / ACME：内置 Mdns 0.1.19（面板 `:8888`，反代默认 `:9999`，端口自动放行 fw4）」
+- `docs/FLASH-XE.md`：验收命令、内置组件说明、备份路径（`/etc/mdns/`、`/etc/config/mdns`）、
+  端口表（删 `16601`，加 `8888` / `9999`）同步更新
+- 注意：Lucky 的 `.lkcf` 私有配置无法迁移，DDNS / 反代 / 证书需在 Mdns 面板重建
 
 ### v1.0.18
 

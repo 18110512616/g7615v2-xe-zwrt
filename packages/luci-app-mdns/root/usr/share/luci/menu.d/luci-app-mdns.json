@@ -1,0 +1,13 @@
+{
+	"admin/services/mdns": {
+		"title": "Mdns",
+		"order": 35,
+		"action": {
+			"type": "view",
+			"path": "mdns/overview"
+		},
+		"depends": {
+			"acl": [ "luci-app-mdns" ]
+		}
+	}
+}

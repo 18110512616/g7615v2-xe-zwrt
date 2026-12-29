@@ -1,0 +1,10 @@
+#!/bin/sh
+# 首启播种：固件里预装的包不会执行 postinst，这里补上开机自启与服务拉起。
+# 幂等：/etc/init.d/mdns enable 重复执行无副作用；服务已在跑时 restart 也只是重载实例。
+[ -x /etc/init.d/mdns ] || exit 0
+
+/etc/init.d/mdns enable 2>/dev/null
+/etc/init.d/mdns restart 2>/dev/null
+
+logger -t mdns-firstboot "已启用并启动 mdns 服务（端口 $(uci -q get mdns.main.port || echo 8888)）"
+exit 0

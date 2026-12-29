@@ -1,0 +1,18 @@
+{
+	"luci-app-mdns": {
+		"description": "Grant access to Mdns service configuration",
+		"read": {
+			"uci": [ "mdns" ],
+			"file": {
+				"/etc/init.d/mdns": [ "exec" ],
+				"/etc/mdns/mdns.json": [ "read" ]
+			}
+		},
+		"write": {
+			"uci": [ "mdns" ],
+			"file": {
+				"/etc/init.d/mdns": [ "exec" ]
+			}
+		}
+	}
+}
