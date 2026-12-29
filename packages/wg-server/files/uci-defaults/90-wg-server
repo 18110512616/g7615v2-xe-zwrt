@@ -1,0 +1,82 @@
+#!/bin/sh
+# 首启播种 WireGuard 服务端（只跑一次，rcS 执行完会自动删除本脚本）
+# 手工重跑：sh /etc/uci-defaults/90-wg-server  → 再 ifup wg0 && /etc/init.d/firewall reload
+#
+# 可用环境变量覆盖默认值（例如在 config 阶段塞进 /etc/uci-defaults 之前）：
+#   WG_LISTEN_PORT（默认 51820）
+#   WG_ADDRESS    （默认 192.168.9.1/24）
+
+[ -f /etc/wireguard/.seeded ] && exit 0
+
+command -v wg >/dev/null 2>&1 || {
+	logger -t wg-server "wg 不存在，跳过播种"
+	exit 0
+}
+
+mkdir -p /etc/wireguard
+chmod 700 /etc/wireguard
+
+# 已经有任何 wireguard 接口就不动（避免覆盖用户/LuCI 里已有的配置）
+if uci show network 2>/dev/null | grep -q "proto='wireguard'"; then
+	logger -t wg-server "已存在 wireguard 接口，跳过播种"
+	touch /etc/wireguard/.seeded
+	exit 0
+fi
+
+PORT="${WG_LISTEN_PORT:-51820}"
+ADDR="${WG_ADDRESS:-192.168.9.1/24}"
+
+umask 077
+if [ ! -s /etc/wireguard/server.key ]; then
+	wg genkey > /etc/wireguard/server.key
+fi
+wg pubkey < /etc/wireguard/server.key > /etc/wireguard/server.pub
+chmod 600 /etc/wireguard/server.key
+chmod 644 /etc/wireguard/server.pub
+PRIV=$(cat /etc/wireguard/server.key)
+
+# ---- 接口 ----
+uci -q delete network.wg0
+uci set network.wg0=interface
+uci set network.wg0.proto='wireguard'
+uci set network.wg0.private_key="$PRIV"
+uci set network.wg0.listen_port="$PORT"
+uci set network.wg0.addresses="$ADDR"
+uci set network.wg0.mtu='1420'
+uci set network.wg0.auto='1'
+uci commit network
+
+# ---- 防火墙：wg zone + 双向转发 + WAN 放行 UDP 端口 ----
+uci -q delete firewall.wg
+uci set firewall.wg=zone
+uci set firewall.wg.name='wg'
+uci set firewall.wg.network='wg0'
+uci set firewall.wg.input='ACCEPT'
+uci set firewall.wg.output='ACCEPT'
+uci set firewall.wg.forward='ACCEPT'
+uci set firewall.wg.masq='1'
+uci set firewall.wg.mtu_fix='1'
+
+uci -q delete firewall.wg_wan_forward
+uci set firewall.wg_wan_forward=forwarding
+uci set firewall.wg_wan_forward.src='wg'
+uci set firewall.wg_wan_forward.dest='wan'
+
+uci -q delete firewall.lan_wg_forward
+uci set firewall.lan_wg_forward=forwarding
+uci set firewall.lan_wg_forward.src='lan'
+uci set firewall.lan_wg_forward.dest='wg'
+
+uci -q delete firewall.wg_listen
+uci set firewall.wg_listen=rule
+uci set firewall.wg_listen.name='Allow-WireGuard'
+uci set firewall.wg_listen.src='wan'
+uci set firewall.wg_listen.proto='udp'
+uci set firewall.wg_listen.dest_port="$PORT"
+uci set firewall.wg_listen.target='ACCEPT'
+uci set firewall.wg_listen.family='any'
+uci commit firewall
+
+touch /etc/wireguard/.seeded
+logger -t wg-server "WireGuard 服务端已播种：wg0 $ADDR, UDP $PORT"
+exit 0

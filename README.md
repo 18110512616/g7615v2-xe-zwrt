@@ -4,7 +4,7 @@
 
 上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
 
-- 版本：**v1.0.17**
+- 版本：**v1.0.18**
 - 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
 
 ## 产物
@@ -17,7 +17,7 @@
 | `*-initramfs-mod.dtb` | 补丁后的 DTB，供核对 |
 | `SHA256SUMS.txt` | 全产物校验和 |
 
-固件内置：**PassWall（LuCI 面板 + `xray-core` 核心 + `v2ray-geoip`/`v2ray-geosite` 规则库）**、**Lucky 3.5.0（含官方 LuCI 面板：服务 → Lucky）**、fwupdate（更新源已指向本仓库，见下）、ttyd、DiskMan、openssh-sftp-server。
+固件内置：**PassWall（LuCI 面板 + `xray-core` 核心 + `v2ray-geoip`/`v2ray-geosite` 规则库）**、**Lucky 3.5.0（含官方 LuCI 面板：服务 → Lucky）**、**WireGuard 服务端（`wg0`，手机/笔记本连回家）**、fwupdate（更新源已指向本仓库，见下）、ttyd、DiskMan、openssh-sftp-server。
 不内置：`dae`（eBPF，v1.0.10 起整套替换为 PassWall）、`sing-box` 等其他代理内核、网络唤醒 WOL、UPnP、动态 DNS DDNS — 见下方「内置 PassWall」与 v1.0.10 / v1.0.6 记录。
 
 ## 用法
@@ -88,6 +88,37 @@ uci set lucky.@lucky[0].enabled=0 && uci commit lucky && /etc/init.d/lucky stop 
 - 之前自建包给 3.5.0 传了它不认识的 `-logLevel` 参数才导致崩溃循环，换成官方包后这个问题从根上消失（光猫现场验证：去掉该参数后 `:16601` 正常返回 200）；
 - 官方 `luci-app-lucky` 的 Makefile 用了较新 luci.mk 才有的 `Hooks/Prepare/Post`，本仓库固定的 `fxfall/luci` 版本没有这个钩子 → “资源加版本号重命名”那步不会执行，但菜单与前端引用保持原样（`lucky/config`），功能不受影响；`root/usr/libexec/` 三个脚本的 +x 位已直接写进 git，保证 `postinst` 里的 `lucky-luci-refresh` 能执行；
 - 第一次进 LuCI 若看不到菜单：同一标签页打开 `http://192.168.1.1/luci-static/lucky-menu-refresh.html` 刷新菜单即可（不用重新登录）。
+
+## 内置 WireGuard 服务端（连回家）
+
+自建包 `packages/wg-server/` 只装两个脚本，内核模块与工具由 config 第 9 节选中（`kmod-wireguard`、`wireguard-tools`、`luci-proto-wireguard`）。刷完首次开机由 `/etc/uci-defaults/90-wg-server` 自动播种，之后正常用 LuCI「网络 → 接口」管理。
+
+| 项 | 默认值 |
+|---|---|
+| 接口 | `network.wg0`（proto `wireguard`），`auto=1` |
+| 服务端地址 | `192.168.9.1/24` |
+| 监听 | UDP **51820**（`firewall.wg_listen` 已放行 WAN） |
+| 密钥 | `/etc/wireguard/server.key`（0600）与 `server.pub`（0644） |
+| 防火墙 | 新增 `wg` zone（input/forward ACCEPT、masq、mtu_fix）+ `wg→wan` + `lan→wg` 转发 |
+| 客户端配置 | `/etc/wireguard/clients/<名称>.conf`（0600） |
+
+加一个客户端（手机 / 笔记本）：
+
+```sh
+wg-client phone home.example.com     # 第二参数是域名或公网 IP；省略则读 /etc/wireguard/endpoint
+wg-client -l                          # 列出已有客户端与分配到的地址
+```
+
+脚本会：从 `192.168.9.2` 起找空位 → 生成客户端密钥与 PSK → 写 peer 到 `network.@wireguard_wg0[]` → `ifup wg0`（只重配 wg0，不动上联）→ 输出 `.conf`，装了 `qrencode` 还会直接打印终端二维码给手机扫。
+
+要点与坑：
+
+- **必须有公网可达的入口**：本机若是二级路由（WAN 侧是私网），要在**上游路由器**上把 UDP 51820 映射到本机的 WAN IP；本固件的放行规则只管本机这一跳。
+- 出口 IP 会变就用 Lucky 配 DDNS，把域名填进 `wg-client` 第二个参数（或写进 `/etc/wireguard/endpoint`）。
+- 客户端 `AllowedIPs = 0.0.0.0/0, ::/0` 是「全局走回家」，想只访问内网就改成 `192.168.1.0/24, 192.168.9.0/24`。
+- 首启脚本见到任何已有 `proto='wireguard'` 接口就整段跳过，不覆盖你手工/LuCI 建的配置；想重来：删掉 `/etc/wireguard/.seeded` 再跑 `sh /etc/uci-defaults/90-wg-server`。
+- 改端口：`uci set network.wg0.listen_port=xxx` + `uci set firewall.wg_listen.dest_port=xxx` + `uci commit` + `ifup wg0` + `/etc/init.d/firewall reload`。
+- 服务端**不会**自动把客户端流量再塞进 PassWall（wg 出站走 `wan` 直连）；要「连回家顺便翻墙」得自己加 `wg → passwall` 策略路由，默认不做。
 
 ## 内置 PassWall（透明代理）
 
@@ -223,6 +254,26 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
 ## 版本记录
+
+### v1.0.18
+
+- **新增 WireGuard 服务端**（`packages/wg-server/`，v1.0.0，`PKGARCH:=all` 纯脚本包）：
+  - `/etc/uci-defaults/90-wg-server`：首启生成 `server.key`/`server.pub`（0600/0644），建 `network.wg0`
+    （proto `wireguard`、`listen_port=51820`、`addresses=192.168.9.1/24`、`mtu=1420`、`auto=1`），
+    建 `firewall.wg` zone（input/output/forward ACCEPT + `masq` + `mtu_fix`）、`wg→wan`、`lan→wg` 双向转发，
+    以及 `firewall.wg_listen`（`src=wan proto=udp dest_port=51820 ACCEPT family=any`）。
+    幂等：`.seeded` 标记 + 见到任何既有 `proto='wireguard'` 接口就整段跳过
+  - `/usr/sbin/wg-client`：`wg-client <名称> [endpoint]` 从 `192.168.9.2` 起找空位、生成客户端密钥与 PSK、
+    写 peer 到 `network.@wireguard_wg0[]`、`ifup wg0`（只重配 wg0，不碰上联）、
+    出 `/etc/wireguard/clients/<名称>.conf`（0600），装了 `qrencode` 就打印终端二维码；`wg-client -l` 列客户端
+- `configs/g7615v2-xe.config` 新增第 9 节：`kmod-wireguard`、`wireguard-tools`、`luci-proto-wireguard`、
+  `qrencode`（可选，feed 缺失时构建继续、脚本降级为纯文本）、`wg-server` 全部 `=y`
+- workflow 同步：正向断言加 `CONFIG_PACKAGE_kmod-wireguard` / `wireguard-tools` / `luci-proto-wireguard` / `wg-server`；
+  manifest 正向加同名四项，`qrencode` 只提示不阻断；Release 说明加「VPN 回家：内置 WireGuard 服务端」
+- 文档：README 新增「内置 WireGuard 服务端（连回家）」章节；`docs/FLASH-XE.md` 加验收命令、备份路径、UDP 51820 端口行
+- 真机验证（现网 G7615V2，ZWRT 25.12-SNAPSHOT r31-f01b1b4）：`wg0` up、`listening port: 51820`、
+  fw4 生成 `udp dport 51820 accept "!fw4: Allow-WireGuard"`；用本机 WireGuard 客户端导测试隧道，
+  握手 3 秒内完成、`ping 192.168.9.1` 3/3 通（平均 3 ms），测后已清理 peer。同一脚本已部署到 `/etc/uci-defaults/` 与 `/usr/sbin/`
 
 ### v1.0.17
 

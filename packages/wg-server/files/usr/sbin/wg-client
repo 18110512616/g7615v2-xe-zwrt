@@ -1,0 +1,141 @@
+#!/bin/sh
+# wg-client —— 一键为本机 WireGuard 服务端加客户端
+#
+# 用法：
+#   wg-client <名称> [endpoint]     生成客户端密钥、分配地址、写 peer，输出 .conf 与二维码
+#   wg-client -l                    列出已配置的客户端
+#
+# endpoint 形如 home.example.com 或 1.2.3.4（不带端口）。省略时依次读
+#   $WG_ENDPOINT → /etc/wireguard/endpoint → 占位符（自己改 .conf）
+#
+# 产物：/etc/wireguard/clients/<名称>.conf（600，可直接拷给客户端或扫码导入）
+
+set -e
+
+WG_DIR=/etc/wireguard
+CLI_DIR=$WG_DIR/clients
+IFACE=wg0
+
+die() { echo "错误：$*" >&2; exit 1; }
+
+list_peers() {
+	uci show network 2>/dev/null \
+		| sed -n "s/^network\.\(@wireguard_$IFACE\[[^]]*\]\)=.*/\1/p"
+}
+
+list_clients() {
+	printf '%-12s %-18s %s\n' "名称" "地址" "公钥"
+	for s in $(list_peers); do
+		d=$(uci -q get "network.$s.description" || true)
+		ip=$(uci -q get "network.$s.allowed_ips" || true)
+		pk=$(uci -q get "network.$s.public_key" || true)
+		printf '%-12s %-18s %s\n' "${d:-?}" "${ip:-?}" "${pk:-?}"
+	done
+}
+
+[ "$1" = "-l" ] && { list_clients; exit 0; }
+
+NAME="$1"
+[ -n "$NAME" ] || die "用法：wg-client <名称> [endpoint]"
+case "$NAME" in
+	*[!A-Za-z0-9_-]*) die "名称只能包含字母、数字、下划线、短横线" ;;
+esac
+
+command -v wg >/dev/null 2>&1 || die "wg 不存在（缺 wireguard-tools）"
+uci -q get "network.$IFACE" >/dev/null 2>&1 || \
+	die "没有 $IFACE 接口：先跑一次 sh /etc/uci-defaults/90-wg-server"
+
+PRIV=$(uci -q get "network.$IFACE.private_key" || true)
+[ -n "$PRIV" ] || die "$IFACE 缺 private_key"
+PORT=$(uci -q get "network.$IFACE.listen_port" || true); PORT=${PORT:-51820}
+ADDRS=$(uci -q get "network.$IFACE.addresses" || true)
+[ -n "$ADDRS" ] || die "$IFACE 缺 addresses"
+
+BASE_IP=${ADDRS%/*}                      # 192.168.9.1
+PREFIX=${ADDRS#*/}                       # 24
+NET=$(echo "$BASE_IP" | cut -d. -f1-3)   # 192.168.9
+
+[ -s "$WG_DIR/server.pub" ] || wg pubkey < "$WG_DIR/server.key" > "$WG_DIR/server.pub"
+SERVER_PUB=$(cat "$WG_DIR/server.pub")
+
+# 同名客户端已存在就不重复加
+for s in $(list_peers); do
+	[ "$(uci -q get "network.$s.description" || true)" = "$NAME" ] && \
+		die "客户端 $NAME 已存在（看 wg-client -l）；换个名字，或先 uci delete network.$s"
+done
+
+# ---- 选一个没被占用的末位（从 2 起）----
+USED=$(uci show network 2>/dev/null | sed -n "s/.*allowed_ips='\([0-9.]*\)\/32'.*/\1/p" \
+	| awk -F. '{print $4}' | sort -n | tr '\n' ' ')
+N=2
+while :; do
+	case " $USED " in *" $N "*) N=$((N+1)) ;; *) break ;; esac
+	[ "$N" -gt 254 ] && die "地址池用完了"
+done
+CLIENT_IP="$NET.$N"
+
+# ---- 客户端密钥 ----
+mkdir -p "$CLI_DIR"
+chmod 700 "$CLI_DIR"
+umask 077
+wg genkey > "$WG_DIR/.c.key"
+CPRIV=$(cat "$WG_DIR/.c.key")
+CPUB=$(printf '%s\n' "$CPRIV" | wg pubkey)
+PSK=$(wg genpsk)
+
+# ---- 写服务端 peer ----
+uci add network wireguard_$IFACE >/dev/null
+SEC="network.@wireguard_$IFACE[-1]"
+uci set "$SEC".description="$NAME"
+uci set "$SEC".public_key="$CPUB"
+uci set "$SEC".preshared_key="$PSK"
+uci set "$SEC".allowed_ips="$CLIENT_IP/32"
+uci set "$SEC".route_allowed_ips='0'
+uci commit network
+
+# ---- endpoint ----
+EP="$2"
+[ -n "$EP" ] || EP=$(cat "$WG_DIR/endpoint" 2>/dev/null || true)
+[ -n "$EP" ] || EP="你的域名或公网IP"
+
+LAN_IP=$(uci -q get network.lan.ipaddr || true); LAN_IP=${LAN_IP:-192.168.1.1}
+
+CONF="$CLI_DIR/$NAME.conf"
+cat > "$CONF" <<EOF
+[Interface]
+PrivateKey = $CPRIV
+Address = $CLIENT_IP/$PREFIX
+DNS = $LAN_IP
+MTU = 1420
+
+[Peer]
+PublicKey = $SERVER_PUB
+PresharedKey = $PSK
+Endpoint = $EP:$PORT
+AllowedIPs = 0.0.0.0/0, ::/0
+PersistentKeepalive = 25
+EOF
+chmod 600 "$CONF"
+rm -f "$WG_DIR/.c.key"
+
+# ---- 让 peer 立即生效（只重配 wg0，不动 PPPoE/其它接口）----
+ifup "$IFACE" >/dev/null 2>&1 || /etc/init.d/network reload >/dev/null 2>&1 || true
+
+echo "已添加客户端 $NAME → $CLIENT_IP"
+echo "配置文件：$CONF"
+echo "提示：Endpoint 若是占位文本，把 .conf 里的 Endpoint 改成你的域名/公网 IP 再导入。"
+echo
+
+if command -v qrencode >/dev/null 2>&1; then
+	echo "手机 WireGuard App → 扫描二维码导入："
+	qrencode -t ansiutf8 -r "$CONF"
+else
+	echo "（未装 qrencode，下面是配置正文，粘贴到客户端即可）"
+	echo "--------------------------------------------"
+	cat "$CONF"
+	echo "--------------------------------------------"
+fi
+
+echo
+echo "服务端当前状态："
+wg show "$IFACE" 2>/dev/null || echo "（wg0 还没起来：ifup $IFACE 后再看）"

@@ -239,6 +239,10 @@ jobs:
             CONFIG_PACKAGE_kmod-nft-socket \
             CONFIG_PACKAGE_v2ray-geoip \
             CONFIG_PACKAGE_v2ray-geosite \
+            CONFIG_PACKAGE_kmod-wireguard \
+            CONFIG_PACKAGE_wireguard-tools \
+            CONFIG_PACKAGE_luci-proto-wireguard \
+            CONFIG_PACKAGE_wg-server \
             CONFIG_PACKAGE_openssh-sftp-server ; do
             if grep -q "^${opt}=y$" .config; then echo "OK      ${opt}"; else echo "::error::${opt} 未生效"; missing=1; fi
           done
@@ -295,9 +299,11 @@ jobs:
           cp -v "${SYS}" "release/${FWUP_IMG}"
           echo "fwimg=${FWUP_IMG}" >> "$GITHUB_OUTPUT"
           MF=$(ls zwrt/bin/targets/zte/zx279133/*.manifest | head -1)
-          for p in zte-fttrd luci-app-zte-fttr kmod-mt7915e luci-app-fwupdate luci-app-passwall luci-i18n-passwall-zh-cn xray-core luci-app-lucky luci-app-ttyd; do
+          for p in zte-fttrd luci-app-zte-fttr kmod-mt7915e luci-app-fwupdate luci-app-passwall luci-i18n-passwall-zh-cn xray-core luci-app-lucky luci-app-ttyd kmod-wireguard wireguard-tools luci-proto-wireguard wg-server; do
             grep -q "^${p} " "$MF" && echo "manifest: ${p} 在固件内" || echo "::warning::manifest: ${p} 不在固件内"
           done
+          # qrencode 可选：上游 feed 没有就降级（wg-client 会打纯文本配置）
+          grep -q "^qrencode " "$MF" && echo "manifest: qrencode 在固件内" || echo "manifest: 无 qrencode（wg-client 降级纯文本）"
           # 已裁掉的包不该出现在 manifest 里
           for p in dae luci-app-dae dae-geoip dae-geosite sing-box luci-app-wol etherwake luci-app-upnp miniupnpd luci-app-ddns ddns-scripts-cloudflare; do
             # miniupnpd 在 manifest 里带 nftables/iptables 后缀，用 [- ] 分隔符匹配
@@ -349,6 +355,7 @@ jobs:
             - 代理：内置 `PassWall`（LuCI 面板 + `xray-core` 核心，支持 reality/vless/vmess/trojan 等）+ `v2ray-geoip`/`v2ray-geosite` 规则库
             - 未集成：`dae`（eBPF，已整套替换为 PassWall）、sing-box 等其他代理内核、网络唤醒 wol、UPnP、DDNS
             - 反代/端口转发：内置 `Lucky` 3.5.0（面板 `:16601`）
+            - VPN 回家：内置 WireGuard 服务端（首启自动建 `wg0` = `192.168.9.1/24`、UDP `51820`，`wg-client <名称> [域名]` 一键出客户端配置/二维码）
 
             ### 产物说明
 

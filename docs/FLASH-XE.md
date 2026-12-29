@@ -575,11 +575,13 @@ passwd
 # 2. 看固件版本/内置组件
 cat /etc/openwrt_release
 # 代理与反代服务：
-ls /etc/init.d/passwall /etc/config/passwall /etc/init.d/lucky
+ls /etc/init.d/passwall /etc/config/passwall /etc/init.d/lucky /usr/sbin/wg-client
+wg show wg0
 ```
 
 - **LuCI**：浏览器 `http://192.168.1.1`（用户 root + 你刚设的密码）；
 - **Lucky**：LuCI 菜单 **服务 → Lucky** 是官方插件页（概览/访问规则/维护：启停服务、改端口/安全入口、备份还原、重置管理员）；Lucky 自身后台默认监听 `:16601`，也可直接访问 `http://192.168.1.1:16601` 初始化；服务由 procd 托管（`/etc/init.d/lucky`），数据在 `/etc/config/lucky.daji/`，开关在 `/etc/config/lucky`（v1.0.10 起为官方整包 + 官方 LuCI，不再有自建包的 `-logLevel` 崩溃问题）。第一次进 LuCI 如果没看到菜单，同一标签页打开 `http://192.168.1.1/luci-static/lucky-menu-refresh.html` 即可；
+- **WireGuard 服务端**（v1.0.18 起）：首启自动建 `wg0`（`192.168.9.1/24`、UDP `51820`、`auto=1`），密钥在 `/etc/wireguard/`，防火墙已加 `wg` zone 与 WAN UDP 放行。加设备用 `wg-client <名称> 你的域名`（缺 `qrencode` 时打印纯文本配置），生成的 `.conf` 在 `/etc/wireguard/clients/`。验收：`wg show wg0` 有 `listening port: 51820`、`uci show network | grep wireguard` 有 `wg0` + peer。本机若是二级路由，还要在**上游路由器**上把 UDP 51820 映射到本机 WAN IP；出口 IP 会变就用 Lucky 的 DDNS。
 - **PassWall**：v1.0.10 起代理换成 PassWall（LuCI「服务 → PassWall」，内置 xray-core 核心 + v2ray-geoip/geosite 规则库）。`/etc/config/passwall` 默认 `enabled=0` 不随系统自启，面板里配好节点后再启用（或 `uci set passwall.@global[0].enabled=1 && uci commit passwall && /etc/init.d/passwall restart`）。本固件只内置 PassWall，**没有 dae / sing-box / WOL / UPnP / DDNS**；需要 DDNS/反代交给 Lucky，端口映射交给主路由。
 - 查看 PassWall 状态：`logread | grep -i passwall`、`/etc/init.d/passwall status`（启用后）。
 
@@ -602,7 +604,7 @@ ls /etc/init.d/passwall /etc/config/passwall /etc/init.d/lucky
 ## 13. 日常升级与配置备份
 
 - **日常升级只刷 `*-squashfs-sysupgrade.bin`**（LuCI「系统 → 备份/升级」上传，或 SSH `sysupgrade`）。不要拿 `initramfs` 当正式固件刷。
-- **保留配置**升级：`sysupgrade /tmp/sysupgrade.bin`（不带 `-n`）；跨大版本/首次换本仓库固件用 `-n` 更稳，刷前先 LuCI 导出配置备份或手工备份 `/etc/config/lucky.daji/`、`/etc/config/lucky`、`/etc/config/passwall`。
+- **保留配置**升级：`sysupgrade /tmp/sysupgrade.bin`（不带 `-n`）；跨大版本/首次换本仓库固件用 `-n` 更稳，刷前先 LuCI 导出配置备份或手工备份 `/etc/config/lucky.daji/`、`/etc/config/lucky`、`/etc/config/passwall`、`/etc/wireguard/`。
 - 本仓库每次 Release 都带 `SHA256SUMS.txt`；校验后再刷。
 
 ---
@@ -715,7 +717,7 @@ ls /etc/init.d/passwall /etc/config/passwall /etc/init.d/lucky
 不会，校准在 `wlan` 分区（mtd4），流程未动它。ZWRT 启动时 `mt7915e` 先打印 `eeprom load fail`，随后 `zte-wlan-caldata` 从 mtd3(wlan) 的 JFFS2 caldata 提取 4K EEPROM 即正常；这是正常日志顺序。
 
 **Q9：这个固件里有什么？**
-内置 PassWall（LuCI 面板 + xray-core 核心 + v2ray-geoip/geosite 规则库）、Lucky 3.5.0、fwupdate（更新源已指向 `18110512616/g7615v2-xe-zwrt`，不再查上游默认的 `cnjn/immortalwrt`）、ttyd、DiskMan、openssh-sftp-server、中文 LuCI；不内置 dae / sing-box / WOL / UPnP / DDNS。详见仓库 README。
+内置 PassWall（LuCI 面板 + xray-core 核心 + v2ray-geoip/geosite 规则库）、Lucky 3.5.0、WireGuard 服务端（`wg0` + `wg-client`，手机笔记本连回家）、fwupdate（更新源已指向 `18110512616/g7615v2-xe-zwrt`，不再查上游默认的 `cnjn/immortalwrt`）、ttyd、DiskMan、openssh-sftp-server、中文 LuCI；不内置 dae / sing-box / WOL / UPnP / DDNS。详见仓库 README。
 
 **Q10：系统默认密码是什么？**
 ZWRT 默认 root 空密码（SSH 免密）；**刷完第一件事 `passwd` 设置密码**，别把管理口暴露到公网。
@@ -734,6 +736,7 @@ ZWRT 默认 root 空密码（SSH 免密）；**刷完第一件事 `passwd` 设�
 | 23 | TCP | 光猫原厂 | telnet（`root / Zte521`） |
 | 22 / 80 | TCP | 内存版 / 正式系统 | SSH / LuCI |
 | 16601 | TCP | 正式系统 | Lucky 面板 |
+| 51820 | UDP | 正式系统 | WireGuard 服务端（首启自动放行 WAN） |
 
 ### 关键文件
 
