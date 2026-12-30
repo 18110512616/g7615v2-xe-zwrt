@@ -717,7 +717,7 @@ wg show wg0
 不会，校准在 `wlan` 分区（mtd4），流程未动它。ZWRT 启动时 `mt7915e` 先打印 `eeprom load fail`，随后 `zte-wlan-caldata` 从 mtd3(wlan) 的 JFFS2 caldata 提取 4K EEPROM 即正常；这是正常日志顺序。
 
 **Q9：这个固件里有什么？**
-内置 PassWall（LuCI 面板 + xray-core 核心 + v2ray-geoip/geosite 规则库）、Mdns 0.1.19（DDNS/反代/ACME）、WireGuard 服务端（`wg0` + `wg-client`，手机笔记本连回家）、fwupdate（更新源已指向 `18110512616/g7615v2-xe-zwrt`，不再查上游默认的 `cnjn/immortalwrt`）、ttyd、DiskMan、openssh-sftp-server、中文 LuCI；不内置 dae / sing-box / WOL / UPnP / DDNS。详见仓库 README。
+内置 PassWall（LuCI 面板 + xray-core 核心 + v2ray-geoip/geosite 规则库）、Mdns 0.1.19（DDNS/反代/ACME）、WireGuard 服务端（`wg0` + `wg-client`，手机笔记本连回家）、ZMesh 无线组网（`zmeshd` + LuCI 面板，可纳管 ZTE FTTR 从猫；机型自带的 prplmesh 已剔除）、Vantage 主题 + LuCI 仪表盘（OpenWrt 默认 Bootstrap 兜底）、fwupdate（更新源已指向 `18110512616/g7615v2-xe-zwrt`，不再查上游默认的 `cnjn/immortalwrt`）、ttyd、openssh-sftp-server、中文 LuCI；不内置 dae / sing-box / WOL / UPnP / DDNS / Lucky，也不带 Design 主题、CPU 性能调节、ZTE SQM 面板、磁盘管理、prplmesh。详见仓库 README。
 
 **Q10：系统默认密码是什么？**
 ZWRT 默认 root 空密码（SSH 免密）；**刷完第一件事 `passwd` 设置密码**，别把管理口暴露到公网。

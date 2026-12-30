@@ -186,6 +186,8 @@ jobs:
         run: |
           # 关键：luci-app-*、curl、ttyd 这些都来自 feed。不装 feed 直接 defconfig，
           # 会看到 "has a dependency on 'luci', which does not exist"，所有 luci-app-* 被静默裁成 n
+          # Vantage 主题不在上游四个 feed 里，临时追加一条（pin 到 v1.4.1 提交，与现网设备同版本）
+          echo 'src-git vantage https://github.com/anothaDev/luci-theme-vantage.git^f5bcbb4d0c480df3d6ea86628474cf3699f1ae2b' >> feeds.conf.default
           ./scripts/feeds update -a
           ./scripts/feeds install -a
           echo "===== feeds 源 ====="
@@ -193,8 +195,38 @@ jobs:
           echo "===== feeds 目录 ====="
           ls feeds/
           test -d feeds/luci || { echo "::error::luci feed 缺失"; exit 1; }
+          test -d feeds/vantage/luci-theme-vantage || { echo "::error::vantage feed 缺失"; exit 1; }
           echo "===== 已注册的 package/feeds ====="
           ls package/feeds/
+
+      - name: Strip hardcoded upstream packages & LuCI menus
+        run: |
+          # 上游把主题 / SQM 面板 / CPUFreq / prplmesh 写死在 DEVICE_PACKAGES 与
+          # DEFAULT_PACKAGES 里，config 设 =n 会被 defconfig 直接拉回 =y，只能在源码层剥离
+          python3 scripts/patch_package_lists.py zwrt
+          # 「LED 配置」「挂载点」与 luci-mod-system 同包，删包会毁掉整个系统菜单，改菜单定义
+          python3 scripts/patch_luci_menu.py zwrt
+          echo "===== 剥完后的包清单 ====="
+          grep -n -A 15 '^ZTE_ONU_COMMON_PACKAGES' zwrt/target/linux/zte/image/pon-onus.mk
+          grep -n -B 3 -A 1 'autocore' zwrt/target/linux/zte/zx279133/target.mk
+          grep -n -A 12 '^  DEVICE_PACKAGES' zwrt/target/linux/zte/image/boards/community/zte_g7615v2.mk
+          # prplmesh 必须已经从机型包清单里剥掉（mesh 控制器只留 zmeshd）
+          if grep -q 'ZTE_WIFI_MESH_PACKAGES' zwrt/target/linux/zte/image/boards/community/zte_g7615v2.mk; then
+            echo "::error::机型 DEVICE_PACKAGES 里仍有 prplmesh 引用"; exit 1
+          fi
+          echo "OK      机型包清单已不含 prplmesh"
+          # bootstrap 必须还在（design 删掉后 LuCI 不能一个主题都不剩）
+          grep -q 'luci-theme-bootstrap' zwrt/target/linux/zte/image/pon-onus.mk \
+            && echo "OK      luci-theme-bootstrap 保留" \
+            || { echo "::error::bootstrap 主题被误删"; exit 1; }
+          # menu.d 里不能残留
+          for k in 'admin/system/leds' 'admin/system/mounts'; do
+            if grep -q "\"$k\"" zwrt/feeds/luci/modules/luci-mod-system/root/usr/share/luci/menu.d/luci-mod-system.json; then
+              echo "::error::菜单 $k 未移除"; exit 1
+            else
+              echo "OK      菜单 $k 已移除"
+            fi
+          done
 
       - name: Vendor in-tree packages
         run: |
@@ -242,10 +274,21 @@ jobs:
             CONFIG_PACKAGE_wireguard-tools \
             CONFIG_PACKAGE_luci-proto-wireguard \
             CONFIG_PACKAGE_wg-server \
+            CONFIG_PACKAGE_zmeshd \
+            CONFIG_PACKAGE_zmesh-ctl \
+            CONFIG_PACKAGE_luci-app-zmesh \
+            CONFIG_PACKAGE_luci-i18n-zmesh-zh-cn \
+            CONFIG_PACKAGE_luci-theme-bootstrap \
+            CONFIG_PACKAGE_luci-theme-vantage \
+            CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn \
+            CONFIG_PACKAGE_luci-app-vantage \
+            CONFIG_PACKAGE_luci-i18n-vantage-zh-cn \
             CONFIG_PACKAGE_openssh-sftp-server ; do
             if grep -q "^${opt}=y$" .config; then echo "OK      ${opt}"; else echo "::error::${opt} 未生效"; missing=1; fi
           done
-          # 反向断言：dae（已改用 PassWall）/ PassWall 大包 INCLUDE 开关 / 网络唤醒 / UPnP / 动态 DNS 均已按需求剔除，若被依赖倒灌回来必须报错
+          # 反向断言：dae（已改用 PassWall）/ PassWall 大包 INCLUDE 开关 / 网络唤醒 / UPnP / 动态 DNS /
+          # 已换成 mdns 的 Lucky / 精简掉的 Design 主题、CPUFreq、ZTE SQM 面板、磁盘管理、
+          # 已让位给 zmeshd 的 prplmesh，若被依赖或上游 DEVICE_PACKAGES 倒灌回来必须报错
           for opt in \
             CONFIG_PACKAGE_dae \
             CONFIG_PACKAGE_dae-geoip \
@@ -257,6 +300,14 @@ jobs:
             CONFIG_PACKAGE_luci-app-wol \
             CONFIG_PACKAGE_luci-app-upnp \
             CONFIG_PACKAGE_luci-app-ddns \
+            CONFIG_PACKAGE_lucky \
+            CONFIG_PACKAGE_luci-app-lucky \
+            CONFIG_PACKAGE_luci-theme-design \
+            CONFIG_PACKAGE_luci-app-cpufreq \
+            CONFIG_PACKAGE_luci-app-zte-sqm \
+            CONFIG_PACKAGE_luci-app-diskman \
+            CONFIG_PACKAGE_prplmesh \
+            CONFIG_PACKAGE_prplmesh-helper \
             CONFIG_PACKAGE_ddns-scripts-cloudflare ; do
             if grep -q "^${opt}=y$" .config; then echo "::error::${opt} 不应存在"; missing=1; else echo "OK      ${opt} 已裁掉"; fi
           done

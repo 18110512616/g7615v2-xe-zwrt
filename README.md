@@ -1,33 +1,77 @@
 # G7615V2-XE ZWRT 固件
 
-面向 **ZTE ZXHN G7615V2-XE（电信版）** 的 OpenWrt/ZWRT 固件云编译仓库。
+面向 **ZTE ZXHN G7615V2-XE（电信版）** 的 OpenWrt/ZWRT 固件云编译仓库：跟随上游 `fxfall/ZWRT@next` 实时编译，补上电信版首刷必需的可写内存版、面板灯修正，以及自己维护的 Mdns / WireGuard 服务端包。
 
-上游只提供通用板型 `zte_g7615v2`（注释写的是联通版），电信 XE 虽然 `vid`、分区表、U-Boot 都对得上，但**首刷时缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库就是把「编译 + 可写内存版 + 校验」串成一条自动化流水线。
+| 项 | 值 |
+|---|---|
+| 版本 | **v1.0.21** |
+| 上游 | `fxfall/ZWRT@next`，每次构建实时拉 HEAD，不锁 commit；Release tag 与说明里记录上游短 SHA |
+| 板型 | 复用上游 `zte_g7615v2`（`vid=77`、256 MiB SPI-NAND、kernel `16m@0x1700000` + ubi `216m@0x2700000`） |
+| 固件版本 | `DISTRIB_REVISION` = `r<构建号>-<本仓库短SHA>`，例如 `r43-f725476` |
+| 实测 | 电信 XE 真机：引导、13 盏面板灯逐盏核对、MT7916 无线、PON、2.5G 口、SFP+ |
 
-- 版本：**v1.0.19**
-- 上游：`fxfall/ZWRT` 的 `next` 分支（每次构建实时拉取并记录 commit SHA）
+**为什么需要这个仓库**：上游只提供通用板型（dts 注释写的是联通版）。电信 XE 的 `vid`、分区表、U-Boot 都对得上，但**首刷缺一个可写内存版**——原版 initramfs 的 DTB 把 u-boot 分区标成 `read-only`，在里面写不进 `env_B`。本仓库把「编译 + 可写内存版 + 出包校验」串成一条自动化流水线。
 
 ## 产物
 
 | 文件 | 用途 |
 |---|---|
-| `*-squashfs-sysupgrade.bin` | 正式固件，内存版里 `sysupgrade -n` 写入 |
-| `*-initramfs.itb` | 原版内存引导（只读保护保持原样） |
-| `*-initramfs-mod.itb` | **电信版首刷必用**：放开内存版分区只读，能写 `env_B` |
+| `*-squashfs-sysupgrade.bin` | 正式固件，内存版里 `sysupgrade` 写入 |
+| `*-initramfs.itb` | 原版内存引导，只读保护保持原样 |
+| `*-initramfs-mod.itb` | **电信版首刷必用**：放开内存版分区只读，才能写 `env_B` |
 | `*-initramfs-mod.dtb` | 补丁后的 DTB，供核对 |
-| `SHA256SUMS.txt` | 全产物校验和 |
+| `zwrt-zte-zx279133-zte_g7615v2-r<构建号>-<短SHA>.bin` | 与 sysupgrade 同内容，专供内置 `fwupdate` 识别 |
+| `SHA256SUMS.txt` | 覆盖上面全部镜像 + manifest / buildinfo / json |
+| `*.manifest` / `*.buildinfo` / `*.json` | 上游产物清单与构建信息 |
 
-固件内置：**PassWall（LuCI 面板 + `xray-core` 核心 + `v2ray-geoip`/`v2ray-geosite` 规则库）**、**Mdns 0.1.19（DDNS / 反向代理 / ACME，含 LuCI 面板：服务 → Mdns）**、**WireGuard 服务端（`wg0`，手机/笔记本连回家）**、fwupdate（更新源已指向本仓库，见下）、ttyd、DiskMan、openssh-sftp-server。
-不内置：`dae`（eBPF，v1.0.10 起整套替换为 PassWall）、`sing-box` 等其他代理内核、网络唤醒 WOL、UPnP、独立的 `ddns-scripts`（DDNS 由内置 Mdns 承担）— 见下方「内置 PassWall」与 v1.0.10 / v1.0.6 记录。
+Release 长期保留，Actions Artifacts 保留 30 天。
 
-## 用法
+## 内置组件
 
-1. 仓库 Actions → **Build G7615V2-XE ZWRT** → Run workflow（手动触发会强制编译，不管上游有没有变化）
-2. 只有一个开关 `publish_release`：是否发 GitHub Release（默认 true）
-3. 首次约 60~90 分钟，后续靠 ccache 约 15~25 分钟
-4. 产物在 Release 与 Actions Artifacts（保留 30 天）
+| 组件 | 入口 | 默认状态 | 说明 |
+|---|---|---|---|
+| **PassWall** + `xray-core` | 服务 → PassWall | `enabled=0` | 只编 Xray（reality/vless/vmess/trojan/ss 都能跑），`v2ray-geoip`/`v2ray-geosite` 规则库已带；其余 `INCLUDE_*` 全 `=n` |
+| **Mdns** 0.1.19 | 服务 → Mdns，或 `:8888` | `enabled=1` | DDNS / 域名反向代理（默认 `:9999`）/ ACME 证书；反代端口自动写 fw4 放行 |
+| **WireGuard 服务端** | 网络 → 接口（`wg0`） | 首启自动建 | `192.168.9.1/24`、UDP `51820`，`wg-client` 一键出客户端配置 |
+| **fwupdate** | 状态 → 固件更新 | 检查源已指向本仓库 | 只认 `r<构建号>-<短SHA>.bin` + sha256 资产 |
+| **ZMesh** 1.1.0 | 网络 → ZMesh | 装好**未启用** | 硬件无关 Wi-Fi Mesh 控制端：`zmeshd` + `zmeshd-ir` + `zmesh-ctl`，7 个协议模块（EasyMesh / TPDS / ZTE OEM / ZML2 / ZMesh-Ext / owrt_ubus / AiMesh）全编进 `libzmeshd_ir.so`；`ZMESH_ZTE_ROOMPON=y` 可纳管原厂 ZTE FTTR 从猫（TCP 23003/23002）。**机型自带的 `prplmesh` 已剔除**，mesh 控制器只留一套。上游包不自带 `rc.d` 链接，默认不随系统启动——免得一刷完就自动去接管现网 FTTR 从猫，要用时在面板里启用 |
+| **Vantage 主题** 1.4.1 | 系统 → 语言和界面 | 首装自动选中 | 上游四个 feed 里没有，构建期临时追加 `anothaDev/luci-theme-vantage`（pin `f5bcbb4`，v1.4.1），带 `luci-app-vantage` 仪表盘；OpenWrt 默认 Bootstrap 作兜底 |
+| **ZTE NPU SQM** | — | — | **面板已剔除**（`luci-app-zte-sqm`）；`npu-qos` / `sqm-npu-policy` 数据面仍随机型保留，限速照走 NPU 硬件流控 |
+| **ZTE PON** | 网络 → PON | — | LOID / 光功率 / BOSA 校准 |
+| **ttyd** | 服务 → 终端 | 未启动 | 默认端口 7681，救砖时不用另开 ssh |
+| `openssh-sftp-server` | — | — | scp / sftp 可用 |
+| 中文语言包 | — | — | base / firewall / passwall / zmesh / vantage |
+| `zte-fttrd` + `luci-app-zte-fttr` | 网络 → FTTR | — | 由机型 `DEVICE_PACKAGES` 自带，管理下联从猫 |
 
-命令行同等操作：
+**不内置**（CI 有反向断言，被依赖倒灌回来会直接编译失败）：
+
+`dae` / `luci-app-dae` / `dae-geoip` / `dae-geosite`、`sing-box`、`luci-app-wol`（+`etherwake`）、`luci-app-upnp`（+`miniupnpd`）、独立 `luci-app-ddns`（+`ddns-scripts-cloudflare`，DDNS 交给 Mdns）、`lucky` / `luci-app-lucky`、`prplmesh` / `prplmesh-helper`（mesh 控制器只留 `zmeshd`）、iStore、NaiLink/daed。
+
+主题与系统菜单也做了精简（同样有反向断言）：
+
+- 主题只留 **Vantage + OpenWrt 默认 Bootstrap**，`luci-theme-design`（连同「Design 主题设置」菜单）剔除
+- 三个面板包不再内置：`luci-app-cpufreq`（CPU 性能优化调节）、`luci-app-zte-sqm`（ZTE 智能 SQM）、`luci-app-diskman`（磁盘管理）
+- 前两类里 `luci-theme-design` / `luci-app-cpufreq` / `luci-app-zte-sqm` 是上游写死在 `DEVICE_PACKAGES` / `DEFAULT_PACKAGES` 里的，config 设 `=n` 会被 `defconfig` 直接拉回 `=y`，必须由构建期 `scripts/patch_package_lists.py` 从上游 Makefile 里剥掉
+- 「LED 配置」「挂载点」与 `luci-mod-system` 同包，删包会连整个系统菜单一起毁掉，改由 `scripts/patch_luci_menu.py` 从 `luci-mod-system.json` 里摘掉这两个条目（同一个 JSON 里 system / admin / crontab / flash / reboot 等保持不动）
+
+## 端口
+
+| 端口 | 协议 | 服务 | 状态 |
+|---|---|---|---|
+| 22 | TCP | dropbear | 开 |
+| 80 | TCP | uhttpd（LuCI） | 开 |
+| 7681 | TCP | ttyd | 默认未启动 |
+| 8888 | TCP | Mdns 管理面板（Vue3 内嵌前端） | 开 |
+| 9999 | TCP | Mdns 反向代理 | 建规则后监听，自动放行 fw4 |
+| 51820 | UDP | WireGuard | 首启放行 WAN |
+
+## 怎么出包
+
+1. 仓库 Actions → **Build G7615V2-XE ZWRT** → Run workflow
+2. 唯一开关 `publish_release`：是否发 GitHub Release（默认 `true`）
+3. 首次 60~90 分钟（建 ccache），之后靠缓存约 15~25 分钟
+
+命令行等价操作：
 
 ```bash
 gh workflow run build.yml -f publish_release=true
@@ -35,187 +79,111 @@ gh workflow run build.yml -f publish_release=true
 
 ### 自动跟随上游
 
-workflow 已开启 GitHub Actions 定时任务，每 **1 小时**检查一次 `fxfall/ZWRT@next` HEAD：
+`schedule` 每小时整点跑一次 `check` job：
 
-- 把上游最新 commit 与**最新 Release tag 里的上游短 SHA** 对比；
-- 上游有新提交：自动跑完整构建并发布 Release；
-- 没有新提交：只跑 `check` job（几秒钟），跳过编译，不产生新 Release；
-- `concurrency` 设为 `cancel-in-progress: false`：同一时间只跑一个构建，新调度排队，不会把正在进行的首刷/增量构建杀掉；
-- 手动 `Run workflow` 不受对比逻辑限制，始终强制编译；
-- GitHub 的 `schedule` 可能有几分钟到几十分钟的调度延迟，属平台正常行为。
+- 取 `fxfall/ZWRT@next` HEAD，与**最新 Release tag 里的上游短 SHA** 比对
+- 有新提交 → 跑完整构建并发 Release；没有 → 只跑 `check`（几秒）就结束
+- `concurrency: build-<ref>` 且 `cancel-in-progress: false`：同时只跑一个构建，新调度排队，不会把正在进行的首刷杀掉
+- 手动 Run workflow 不看比对结果，始终强制编译
+- GitHub `schedule` 本身有几到几十分钟调度延迟，属平台行为
+
+## 构建流水线实际做了什么
+
+按 `build.yml` 里的步骤顺序：
+
+| 步骤 | 关键动作 |
+|---|---|
+| `check` | `git ls-remote` 取上游 HEAD，与最新 Release tag 比对 |
+| `Clone fxfall/ZWRT (next)` | `--depth=1` 克隆；算出 `sha` / `full` / `date` / `tag=g7615v2xe-<日期>-<短SHA>-r<构建号>` |
+| `Set firmware revision & fwupdate source` | 写 `zwrt/version` = `r<构建号>-<本仓库短SHA>`，用 `getver.sh` 回读校验；装 `board/96-fwupdate-repo` 进 `base-files` |
+| `Patch board DTS (panel LED mapping)` | `scripts/patch_dts_leds.py` 原地改 dts；断言 `function=internet/storage`、`led-wps`、`pwm-leds`；把 `config-7.3` 的 `CONFIG_LEDS_PWM` 从 `not set` 改成 `=y` |
+| `Restore ccache & dl` | `actions/cache` 恢复 `zwrt/.ccache` 与 `zwrt/dl`，key 跟 `configs/**`、`scripts/**` 的 hash 走 |
+| `Purge Go module cache` | 删 `zwrt/dl/go-mod-cache`（半截缓存会让 Go 生态包报子包缺失） |
+| `Update & install feeds` | 先往 `feeds.conf.default` 追加 Vantage 主题 feed（`^f5bcbb4` 锁 v1.4.1），再 `feeds update -a` + `install -a`，断言 `feeds/luci`、`feeds/vantage/luci-theme-vantage` 存在（不装 feed 直接 defconfig 会把所有 `luci-app-*` 静默裁成 n） |
+| `Strip hardcoded upstream packages & LuCI menus` | `scripts/patch_package_lists.py` 从 `pon-onus.mk` 的 `ZTE_ONU_COMMON_PACKAGES` 剥掉 design、zte-sqm 面板、从 `target.mk` 的 `DEFAULT_PACKAGES` 剥掉 cpufreq 面板两件；`scripts/patch_luci_menu.py` 从 `luci-mod-system.json` 摘掉 leds / mounts 两个菜单项；两个脚本都幂等，改完立即回读断言 |
+| `Vendor in-tree packages` | `packages/*/` 逐个 `cp -a` 到 `zwrt/package/`，然后 `rm -rf zwrt/tmp` 强制重扫 |
+| `Apply .config` | 拷 `configs/g7615v2-xe.config`，追加 `CONFIG_DEVEL/CCACHE` 兜底，`make defconfig` 后跑 **30 项正向断言 + 17 项反向断言** |
+| `Download sources` | `make download -j$(nproc)`，失败降 `-j1`，最后删掉 `<1 KB` 的残片 |
+| `Build firmware` | `ccache -z` → `make -j$(nproc)`（失败自动 `make -j1 V=s`）→ `ccache -s` |
+| `Collect artifacts` | 拷 `bin/targets/zte/zx279133/*`；断言 initramfs 与 sysupgrade 存在；生成并校验 fwupdate 镜像名；manifest 正向 14 项 + 反向 12 项 |
+| `Patch initramfs into writable memory build` | `fit_patch.py` 出 `-mod.itb`，`--check` 校验全部子镜像 hash，再用 `check_dtb_leds.py` 解析 DTB 结构块核对灯位 |
+| `Write SHA256SUMS` | 覆盖 `*.itb` / `*.bin` / `*.dtb` 与 `*.manifest` / `*.json` / `*.buildinfo` |
+| `Upload artifacts` / `Publish Release` | Artifacts 30 天；Release 受 `publish_release` 控制，正式发布（非 draft/prerelease） |
+
+正向断言（少一项即失败）：目标平台 3 项、`INITRAMFS`/`SQUASHFS`、`CCACHE`、`luci-app-fwupdate`、`luci-app-ttyd`、`mdns`、`luci-app-mdns`、`luci-app-passwall` + 中文包 + `_INCLUDE_Xray`、`xray-core`、`kmod-nft-tproxy`、`kmod-nft-socket`、`v2ray-geoip`、`v2ray-geosite`、`kmod-wireguard`、`wireguard-tools`、`luci-proto-wireguard`、`wg-server`、`zmeshd`、`zmesh-ctl`、`luci-app-zmesh` + 中文包、`luci-theme-bootstrap`、`luci-theme-vantage` + 主题中文包、`luci-app-vantage` + 中文包、`openssh-sftp-server`。
+
+反向断言（出现即失败）：`dae` 四件、PassWall 的 SingBox/Hysteria 开关、`sing-box`、`luci-app-wol`、`luci-app-upnp`、`luci-app-ddns`、`ddns-scripts-cloudflare`、`lucky` / `luci-app-lucky`、`luci-theme-design`、`luci-app-cpufreq`、`luci-app-zte-sqm`、`luci-app-diskman`、`prplmesh` / `prplmesh-helper`。
+
+## 仓库结构
+
+```
+.github/workflows/build.yml   编译流水线（check + build 两个 job）
+configs/g7615v2-xe.config     固件配置（10 节，每节有注释说明取舍）
+packages/mdns/                Mdns 二进制包（Release 取 ELF + init/config + 首启播种）
+packages/luci-app-mdns/       Mdns 的 LuCI 面板（JS 视图 + 菜单 + ACL）
+packages/wg-server/           WireGuard 服务端播种包（90-wg-server + wg-client）
+board/96-fwupdate-repo        首启把「固件更新」检查源改成本仓库
+scripts/patch_dts_leds.py     构建期修正面板灯 dts
+scripts/patch_package_lists.py 构建期剥离上游写死的默认包（design 主题 / cpufreq 面板 / ZTE SQM 面板）
+scripts/patch_luci_menu.py    构建期摘掉 luci-mod-system 里的「LED 配置」「挂载点」菜单
+scripts/check_dtb_leds.py     出包后按 FDT 结构块校验灯位（不依赖 dtc 文本）
+scripts/fit_patch.py          产出可写内存版 -mod.itb
+scripts/make_env.py           从原厂 env 备份生成 env_A / env_B
+docs/FLASH-XE.md              完整刷机指南（18 章：准备、备份、写 env、验收、回退、排障、FAQ）
+```
 
 ## 刷机
 
-面向玩家的完整图文级步骤（准备清单、三服务、备份、生成 env、写 env_A/env_B、验收、回退、排障、FAQ）见 **[docs/FLASH-XE.md](docs/FLASH-XE.md)**。三条不能省的：
+完整步骤见 **[docs/FLASH-XE.md](docs/FLASH-XE.md)**。三条不能省：
 
 1. **先备份整片 256 MiB**，没备份完不动手
-2. 首刷必须用 `-mod.itb` 引导内存版，否则写不进 env
+2. 首刷必须用 `-mod.itb` 引导内存版，否则写不进 `env_B`
 3. `flash_erase` 只碰 `0x280000` 一个块，且它吃的是**字节偏移**不是块号
+
+刷完自查：
+
+```sh
+cat /etc/openwrt_release                 # DISTRIB_REVISION 应为 r<构建号>-<短SHA>
+ls /etc/init.d/mdns /usr/bin/mdns        # Mdns 已装
+/etc/init.d/mdns status                  # 面板 8888
+wg show wg0                              # 监听 51820、已有对端握手
+uci show fwupdate | grep repo            # 指向 18110512616/g7615v2-xe-zwrt
+apk list --installed | grep -E 'mdns|passwall|xray|wireguard'
+```
 
 电信版真机实测记录与 `env_A`/`env_B` 生成工具：<https://github.com/mrhan2011/G7615v2>
 
-## 内置插件：Mdns（含 LuCI 面板）
+## 面板指示灯（13 盏，真机逐盏核对）
 
-v1.0.19 起固件内置自研 **Mdns** 0.1.19（轻量 DDNS / 域名反向代理 / ACME 证书），整套替换掉原来的 Lucky。
-`packages/` 下 vendored 两个包，由 workflow 的 **Vendor in-tree packages** 步骤复制进上游源码树参与编译：
+面板共 13 盏，按丝印从左到右：电源、光纤接入、光信号、宽带、光下联、2.5G口、iTV、千兆口3、千兆口4、电话、无线、WPS、存储。做法是把灯全灭后一次只点一盏，看物理丝印亮哪个。上游 dts 有四处与实际不符（两盏接反、一盏线号差一位、两盏名字不符、一盏 PWM 灯未声明），构建期由 `scripts/patch_dts_leds.py` 修掉：
 
-| 包 | 内容 |
-|---|---|
-| `mdns` | 上游 Release 的 aarch64 裸二进制（`/usr/bin/mdns`，Vue3 后台已 `go:embed` 进去）+ `/etc/init.d/mdns` + `/etc/config/mdns` |
-| `luci-app-mdns` | LuCI 面板（菜单：**服务 → Mdns**）：服务开关、后台端口、运行状态、一键打开面板 |
-
-| 项 | 值 |
-|---|---|
-| 版本 | **0.1.19**（`mdns-linux-arm64`，`PKG_HASH` 对齐 Release 的 `SHA256SUMS.txt`） |
-| 安装位置 | 二进制 `/usr/bin/mdns`（无额外运行库依赖，纯静态 Go） |
-| 配置文件 | `/etc/mdns/mdns.json`（目录 0700、文件 0600），`uci get mdns.main.conf` 可改 |
-| 服务开关 | `/etc/config/mdns`：`enabled`（默认 1）、`port`（默认 8888）、`conf` |
-| 首启 | `/etc/uci-defaults/90-mdns` 自动 `enable` + `restart`（固件预装包不跑 postinst，靠这个兜底），执行后自删 |
-| 后台 | 默认 `:8888`，账号 `666` / `666`（首次务必改） |
-| 反向代理 | 规则默认监听 `:9999`；v0.1.19 起已启用的反代端口会**自动写入 fw4 wan 放行**（UCI 规则名 `mdns-auto-<端口>`），关规则自动撤销 |
-| 内存 | 首启 `VmRSS` ≈ 14.7 MB（`VmHWM` 同值，长跑不涨），init 带 `GOGC=50` + `GOMEMLIMIT=48MiB` |
-
-常用命令：
-
-```sh
-/etc/init.d/mdns status
-uci get mdns.main.enabled                                  # 1=开机自启 0=不自启
-uci set mdns.main.port=8888 && uci commit mdns && /etc/init.d/mdns restart
-```
-
-要点：
-
-- 二进制是**预编译产物**：固件编译时不联网构建 Go 工程，只做下载 + 装盘；升级只改 `packages/mdns/Makefile` 的 `PKG_VERSION` / `PKG_HASH`；
-- 只提供 `aarch64` / `x86_64` / `mipsel` 三个架构（与上游 Release 一致），`DEPENDS` 已限定，其他架构不会误选；
-- 原来的 Lucky（`lucky` / `luci-app-lucky` / `luci-i18n-lucky-zh-cn` 三包、`:16601` 后台、`/etc/config/lucky.daji`）在 v1.0.19 已全部移除，workflow 的反向断言把「lucky 还在 manifest 里」当失败处理；
-- Lucky 的配置是 `.lkcf` 私有二进制，**不能导入 Mdns**，DDNS / 反代 / 证书要在 Mdns 面板里重建。
-
-## 内置 WireGuard 服务端（连回家）
-
-自建包 `packages/wg-server/` 只装两个脚本，内核模块与工具由 config 第 9 节选中（`kmod-wireguard`、`wireguard-tools`、`luci-proto-wireguard`）。刷完首次开机由 `/etc/uci-defaults/90-wg-server` 自动播种，之后正常用 LuCI「网络 → 接口」管理。
-
-| 项 | 默认值 |
-|---|---|
-| 接口 | `network.wg0`（proto `wireguard`），`auto=1` |
-| 服务端地址 | `192.168.9.1/24` |
-| 监听 | UDP **51820**（`firewall.wg_listen` 已放行 WAN） |
-| 密钥 | `/etc/wireguard/server.key`（0600）与 `server.pub`（0644） |
-| 防火墙 | 新增 `wg` zone（input/forward ACCEPT、masq、mtu_fix）+ `wg→wan` + `lan→wg` 转发 |
-| 客户端配置 | `/etc/wireguard/clients/<名称>.conf`（0600） |
-
-加一个客户端（手机 / 笔记本）：
-
-```sh
-wg-client phone home.example.com     # 第二参数是域名或公网 IP；省略则读 /etc/wireguard/endpoint
-wg-client -l                          # 列出已有客户端与分配到的地址
-```
-
-脚本会：从 `192.168.9.2` 起找空位 → 生成客户端密钥与 PSK → 写 peer 到 `network.@wireguard_wg0[]` → `ifup wg0`（只重配 wg0，不动上联）→ 输出 `.conf`，装了 `qrencode` 还会直接打印终端二维码给手机扫。
-
-要点与坑：
-
-- **必须有公网可达的入口**：本机若是二级路由（WAN 侧是私网），要在**上游路由器**上把 UDP 51820 映射到本机的 WAN IP；本固件的放行规则只管本机这一跳。
-- 出口 IP 会变就用 Mdns 配 DDNS，把域名填进 `wg-client` 第二个参数（或写进 `/etc/wireguard/endpoint`）。
-- 客户端 `AllowedIPs = 0.0.0.0/0, ::/0` 是「全局走回家」，想只访问内网就改成 `192.168.1.0/24, 192.168.9.0/24`。
-- 首启脚本见到任何已有 `proto='wireguard'` 接口就整段跳过，不覆盖你手工/LuCI 建的配置；想重来：删掉 `/etc/wireguard/.seeded` 再跑 `sh /etc/uci-defaults/90-wg-server`。
-- 改端口：`uci set network.wg0.listen_port=xxx` + `uci set firewall.wg_listen.dest_port=xxx` + `uci commit` + `ifup wg0` + `/etc/init.d/firewall reload`。
-- 服务端**不会**自动把客户端流量再塞进 PassWall（wg 出站走 `wan` 直连）；要「连回家顺便翻墙」得自己加 `wg → passwall` 策略路由，默认不做。
-
-## 内置 PassWall（透明代理）
-
-v1.0.10 起代理由 **PassWall** 承担，原 `dae` 整套移除。`luci-app-passwall` 来自 `fxfall/luci` feed，`xray-core` 等核心由 `immortalwrt/packages` feed 在构建期编译，不下载任何外部 apk。
-
-| 包 | 作用 |
-|---|---|
-| `luci-app-passwall` + `luci-i18n-passwall-zh-cn` | LuCI 面板与中文包 |
-| `xray-core` | 代理核心（`_INCLUDE_Xray=y`），reality / vless / vmess / trojan / shadowsocks 都能跑 |
-| `chinadns-ng` / `dns2socks` / `ipt2socks` / `microsocks` / `tcping` / `geoview` 等 | 面板依赖，自动带入 |
-| `kmod-nft-tproxy` / `kmod-nft-socket` / `kmod-nft-nat` / `kmod-nf-reject*` | 防火墙侧依赖，TCP redirect 与 UDP TPROXY 都能跑 |
-| `v2ray-geoip` / `v2ray-geosite` / `ca-bundle` | geoip.dat、geosite.dat 规则数据与 TLS 根证书 |
-
-### PassWall 的 INCLUDE_* 只开 Xray
-
-`luci-app-passwall` 的 `INCLUDE_*` 子选项在 `Config.in` 里对 aarch64 **默认 `y`**，只写 `CONFIG_PACKAGE_luci-app-passwall=y` 会连带把 `sing-box`（解包约 35 MB）、`shadowsocks-rust`（客户端+服务端）、`simple-obfs`、`haproxy`、`smartdns`、`v2ray-plugin`（约 15 MB）全部编进固件（未压缩 +60 MB 量级）。所以 config 第 8 节把它们全部显式 `=n`，只留：
-
-| 开关 | 值 | 说明 |
-|---|---|---|
-| `_INCLUDE_Xray` | y | 代理核心（解包约 30 MB，和原 dae 体积差不多） |
-| `_INCLUDE_V2ray_Geoview` | y | 面板里看规则集用的小工具 |
-| `_INCLUDE_SingBox` / `_INCLUDE_Shadowsocks_Rust_Client` / `_INCLUDE_Shadowsocks_Rust_Server` / `_INCLUDE_Simple_Obfs` / `_INCLUDE_Haproxy` / `_INCLUDE_SmartDNS` / `_INCLUDE_V2ray_Plugin` / `_INCLUDE_V2ray_Geodata` / `_INCLUDE_Hysteria` / `_INCLUDE_NaiveProxy` / `_INCLUDE_Shadow_TLS` / `_INCLUDE_Xray_Plugin` | n | 省空间，不进固件 |
-
-workflow 的 `Apply .config` 对上面做正/反向断言：`luci-app-passwall`、`luci-i18n-passwall-zh-cn`、`_INCLUDE_Xray`、`xray-core`、`kmod-nft-tproxy`、`kmod-nft-socket`、`v2ray-geoip`、`v2ray-geosite` 必须 `=y`；`dae` 那套、`sing-box`、`_INCLUDE_SingBox` 必须不是 `=y`。manifest 阶段再核一遍。
-
-### 内核侧（`config-7.3` 自带，不用改内核）
-
-| 内核符号 | 上游值 | 对应包 |
-|---|---|---|
-| `CONFIG_NFT_TPROXY` | `m` | `kmod-nft-tproxy`（PassWall 依赖自动编入） |
-| `CONFIG_NFT_SOCKET` | `m` | `kmod-nft-socket` |
-| `CONFIG_NFT_NAT` | `m` | `kmod-nft-nat` |
-| `CONFIG_NF_REJECT_IPV4` / `_IPV6` | `m` | `kmod-nf-reject` / `kmod-nf-reject6` |
-
-之前固件没有这些 kmod 是因为 dae 不需要、没被打进 rootfs；改用 PassWall 后由其依赖自动带入，UDP TPROXY 不用再手工装包（旧版固件缺 `nft_tproxy` 导致只能 TCP redirect 的问题随之解决）。
-
-自检（刷完固件后）：
-
-```sh
-apk list --installed 2>/dev/null | grep -E 'passwall|xray-core'
-ls /etc/init.d/passwall /etc/config/passwall
-logread | grep -i passwall
-```
-
-`/etc/config/passwall` 默认 `enabled=0`，刷完不会自动拉起空配置：进 LuCI「服务 → PassWall」配好节点再启用。
-
-网络唤醒 wol、UPnP 依旧不在固件内：唤醒不靠固件，端口映射交给主路由；DDNS 与反代由内置的 Mdns 承担。
-
-## 固件更新（LuCI「状态 → 固件更新」）
-
-上游 ZWRT 的 `fwupdate` 默认去查 **`cnjn/immortalwrt`** 的 Release——那是别人的仓库，挂的镜像是 SR1010 等别的机型，点「安装」会刷错固件。本仓库改成查自己：
-
-- 首启由 `board/96-fwupdate-repo`（装到 `/etc/uci-defaults/96-fwupdate-repo`）把 `fwupdate.main.repo` 从 `cnjn/immortalwrt` 改写成 `18110512616/g7615v2-xe-zwrt`；用户自己改过就不动
-- 版本号格式对齐 `fwupdate` 的正则 `r<数字>-<短SHA>`：构建时把 `r<构建号>-<本仓库短SHA>` 写进 `zwrt/version`（`scripts/getver.sh` 优先读它），于是 `DISTRIB_REVISION` 就是自己的版本号
-- Release 里额外放一份同内容镜像 `zwrt-zte-zx279133-zte_g7615v2-r<构建号>-<短SHA>.bin`：`fwupdate` 只认这种命名 + 带 `sha256` 摘要的资产，普通 `*-squashfs-sysupgrade.bin` 它看不见
-- 判断逻辑：镜像构建号大于当前 → 提示有新版本；相等且 SHA 相同 → 显示当前；相等但 SHA 不同 → 显示「不同版本」
-
-```sh
-uci show fwupdate                       # 确认 repo 已指向本仓库
-/usr/sbin/fwupdate check; /usr/sbin/fwupdate status
-```
-
-## 面板指示灯
-
-面板共 **13 盏**（按丝印从左到右：电源、光纤接入、光信号、宽带、光下联、2.5G口、iTV、千兆口3、千兆口4、电话、无线、WPS、存储）。我逐盏点亮核对过一遍（真机 G7615V2-XE，把灯全灭后一次只点一盏，看物理丝印亮哪个）。上游 `zx279133-zte-g7615v2.dts` 有四类问题：**两盏接反**、**一盏线号差一位**、**两盏名字和丝印不符**、**一盏（光纤接入）由 PWM 驱动却没声明**。构建期由 `scripts/patch_dts_leds.py` 原地修掉：
-
-| 位置 | 面板丝印 | sysfs（修正后） | GPIO | 上游写法 | 修正内容 |
+| 位置 | 丝印 | sysfs | 实际驱动 | 上游写法 | 处理 |
 |---|---|---|---|---|---|
 | 1 | 电源 | `green:power` | `gpio1 6` | `gpio1 13` ❌ | 换 GPIO，`default-state=on` 常亮 |
-| 2 | 光纤接入 | `green:fiber` | PWM 通道 3（`pwm@14f10000`） | 未声明 | 补 `pwm-leds` 节点，1 kHz 调光，`brightness` 0/1 = 灭/亮，需内核 `CONFIG_LEDS_PWM` |
-| 3 | 光信号（红） | `red:los` | `gpio1 11` | `los` ✅ | — |
-| 4 | 宽带 | `green:internet` | `gpio1 12` | 叫 `pon` | 只改名（GPIO 不动） |
-| 5 | 光下联 | —（硬件直连） | — | 未声明 | FTTR 芯片硬件驱动，软件不可控 |
-| 6 | 2.5G口 | `green:lan1` | `gpio4 2` | `lan1` ✅ | 名字保留：它同时是 netdev 名（2.5G 口就是 `lan1`） |
-| 7 / 8 / 9 | iTV / 千兆口3 / 千兆口4 | `green:lan2` / `lan3` / `lan4` | `gpio4 3/4/5` | ✅ | — |
+| 2 | 光纤接入 | `green:fiber` | PWM 通道 3（`pwm@14f10000`） | 未声明 | 补 `pwm-leds` 节点，1 kHz 调光，需 `CONFIG_LEDS_PWM` |
+| 3 | 光信号 | `red:los` | `gpio1 11` | `los` ✅ | — |
+| 4 | 宽带 | `green:internet` | `gpio1 12` | 叫 `pon` | 只改名 |
+| 5 | 光下联 | `green:fttr` | `&zx279201` 线 1 | 已声明 ✅ | 保留，只校验它不抢占 1/11/12 三盏 |
+| 6 | 2.5G口 | `green:lan1` | `gpio4 2` | `lan1` ✅ | 名字不能改（同时是 netdev 名，改名后灯不跟链路） |
+| 7/8/9 | iTV / 千兆口3 / 千兆口4 | `green:lan2` / `lan3` / `lan4` | `gpio4 3/4/5` | ✅ | — |
 | 10 | 电话 | `green:phone` | `gpio1 10` | `phone` ✅ | — |
 | 11 | 无线 | `green:wlan` | `gpio1 13` | `gpio1 6` ❌ | 换 GPIO，`phy0tpt` 随无线收发闪 |
-| 12 | WPS | `green:wps` | `gpio0 6` | `gpio0 5` ❌ | 线号 +1（真机 WPS = GPIO 518） |
+| 12 | WPS | `green:wps` | `gpio0 6`（GPIO 518） | `gpio0 5` ❌ | 线号 +1 |
 | 13 | 存储 | `green:storage` | `gpio0 13` | 叫 `usb` | 只改名，保留 `usbport` 触发 |
 
-几点依据与后果：
+依据与坑：
 
-- 「电源 ↔ `green:wlan`」这条线索和实测一致：只点 `green:power` 亮的是**无线**位，只点 `green:wlan` 亮的才是**电源**位；兄弟机型 `zx279133-zte-g7611v2.dts` 本来就是 `power=gpio1 6 / wlan=gpio1 13`，可交叉印证
-- WPS 灯差一位有明确的成因：`gpio-ranges` 里引脚号与 line 号整体偏移一位（line 0 → `p0-14`、line 1..13 → `p0-0..p0-12`），上游按 pinctrl 的 `p0-5` 直接写成了 line 5（GPIO 517）。实测 517 点不亮任何灯，518 才是 WPS
-- 不修的后果：电源灯不亮／跟着无线吞吐乱闪，「无线」位反而常亮，WPS 灯永远不亮
-- 第 2 盏「光纤接入」不归 `gpio-leds` 管，而是挂在 **PWM** 上：把 4 路 PWM 逐个打开，只有 `pwmchip0/pwm3` 能点亮它（占空比 0% 灭、100% 亮，1 kHz 肉眼不闪）。上游 dts 完全没声明这盏，所以补一个 `pwm-leds` 节点接管；PWM 通道 1 是 CPU 调压（`cpu_regulator`），不能碰
-- 第 5 盏「光下联」软件确实点不亮：全部 `green:*` / `red:*` / `mt76-*` 的 `brightness` 写 0 时它仍常亮；再把 `gpiochip0/2/3/4/5` 上所有可导出的空闲脚逐组拉低、4 路 PWM 也逐个试过，都不亮 → 由 FTTR 芯片硬件直连驱动，固件无法声明
-- `lan1` 不能改名：上游 `01_leds` 和 `99-zte-leds-sync` 靠 `*:lan1` 找设备做 netdev 绑定，改了名 2.5G 口的灯就不跟链路走了
-- CI 两头都断言：打补丁后检查 dts 里的 `function = "internet"/"storage"`、`led-wps` 的 `gpio0 6`、`pwm-leds` 与 `pwms = <&pwm 3 1000000 0>`，并确认内核 `config-7.3` 已打开 `CONFIG_LEDS_PWM=y`；出包后由 `scripts/check_dtb_leds.py` 直接解析 `-mod.dtb` 的 FDT 结构块（复用 `fit_patch` 解析器），校验 `led-power=gpio1 6`、`led-wlan=gpio1 13`、`led-wps=gpio0 6`、六个 function 名（含 `fiber`）与 `pwm-leds` 节点，`fttr` 灯（第 5 盏「光下联」）若上游声明则原样保留、只校验它没抢占 `led-power`/`led-wlan`/`led-wps` 的控制器与线号，任何一条不符直接编译失败。之所以不 `dtc` 反编译成文本再 grep：FDT 不保留源码 label（如 `led_power:`），反编译后节点只剩 `led-power`，按 label 文本匹配会永远落空误判
+- 「电源 ↔ 无线」接反的交叉印证：兄弟机型 `zx279133-zte-g7611v2.dts` 本来就是 `power=gpio1 6 / wlan=gpio1 13`
+- WPS 差一位的成因：`gpio-ranges` 里引脚号与 line 号整体偏移一位（line 0 → `p0-14`，line 1..13 → `p0-0..p0-12`），上游按 pinctrl 的 `p0-5` 直接写成 line 5（GPIO 517），实测 517 点不亮任何灯
+- 「光纤接入」挂在 PWM 上而不是 `gpio-leds`：4 路 PWM 逐个试，只有 `pwmchip0/pwm3` 能点亮；PWM 通道 1 是 CPU 调压（`cpu_regulator`），不能碰
+- CI 两头都断言：改完 dts 立即检查关键节点；出包后再解析 `-mod.dtb` 的 FDT 结构块校验 GPIO / function。不 `dtc` 反编译成文本再 grep——FDT 不保留源码 label（`led_power:`），反编译后只剩节点名，按 label 匹配永远落空
 
-现场临时核对（不用重刷也行）：
+现场核对（不用重刷）：
 
 ```sh
 echo none > /sys/class/leds/green:power/trigger; echo 0 > /sys/class/leds/green:power/brightness   # 灭的是「无线」位
 echo none > /sys/class/leds/green:wlan/trigger;  echo 0 > /sys/class/leds/green:wlan/brightness    # 灭的是「电源」位
-echo 0 > /sys/class/leds/green:fiber/brightness                                                  # 灭的是「光纤接入」位（PWM 通道 3）
+echo 0 > /sys/class/leds/green:fiber/brightness                                                  # 灭的是「光纤接入」位
 ```
 
 ## 关于 `-mod.itb`
@@ -225,36 +193,97 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 1. 解析 FIT 结构块，定位 `/images/fdt-1` 及其 `data`
 2. 在 DTB 字符串块里把唯一的 `read-only\0` **等长**替换成 `read-onlX\0`（长度不变，FIT 结构不用重排）
 3. 按原算法重算 `fdt-1` 的 `hash-1`（crc32）与 `hash-2`（sha1），原地写回
-4. 校验 `kernel-1` / `initrd-1` / `fdt-1` 全部 hash 通过后才落盘
+4. `kernel-1` / `initrd-1` / `fdt-1` 全部 hash 通过才落盘
 
-约束与自检：
+约束：
 
-- 只改**内存版**；flash 里正式系统的 DTB 保持只读，更安全
-- `read-only` 出现次数必须恰好 1，否则直接失败退出（上游 DTB 改结构时不会静默产出坏包）
-- `--check <file.itb>` 可单独校验任意 FIT 的所有子镜像 hash
-- `scripts/check_dtb_leds.py <xxx.dtb>`：直接解析 FDT 校验面板灯 GPIO/function，CI 出包后用它代替 `dtc` 反编译文本匹配
-
-本脚本产出与上述实测仓库的 `-mod.itb` **逐字节一致**（同一原版镜像，md5 均为 `1d72d1d78712921dd7709f7314fad510`）。
+- 只改**内存版**，flash 里正式系统的 DTB 保持只读
+- `read-only` 出现次数必须恰好 1，否则直接失败（上游改结构时不会静默产出坏包）
+- `--check <file.itb>` 可单独校验任意 FIT 的全部子镜像 hash
 
 ## 与上游、其他项目的关系
 
 | 项目 | 定位 | 与本仓库差异 |
 |---|---|---|
-| `fxfall/ZWRT` | 上游源码（★700+，ZX279133/ZX279132） | 提供板型与内核，本仓库只做编译与补丁 |
+| `fxfall/ZWRT` | 上游源码（ZX279133 / ZX279132） | 提供板型与内核，本仓库只做编译 + 灯位补丁 + 自有包 |
 | `zlr1/zwrt-g7615v2` | 同类云编译 | 集成 iStore 与 FTTR V2 SerDes 测试补丁；本项目不集成，保持纯上游基线 |
-| `XL89757/ZWRT-AutoBuild` | 每 24h 自动构建（含 G7615V2） | 内置 OpenClash + PassWall2 + 主题，也不产出 `-mod.itb` |
-| `Heroicus/ZWRT-G100S-17N3`（FerroOS） | G100 系列纯 Rust 固件 | 板型完全不同，**不能**用于 G7615V2 |
+| `XL89757/ZWRT-AutoBuild` | 每 24h 自动构建 | 内置 OpenClash + PassWall2 + 主题，也不产出 `-mod.itb` |
+| `Heroicus/ZWRT-G100S-17N3`（FerroOS） | G100 系列纯 Rust 固件 | 板型不同，**不能**用于 G7615V2 |
 
 ## 不做什么
 
-- 不集成 iStore（feed vendor 步骤容易在 defconfig 阶段被静默裁掉，换稳定性）
-- 不集成 NaiLink/daed/dae：v1.0.10 起代理统一为 PassWall（xray-core），不下载外部 apk，也不再需要 BTF
-- 不打 FTTR V2 SerDes 测试补丁（`#275`/`#323` 是下联从猫的实验性改动，未稳定前不进基线）
-- 不改 DTS、不改内核、不动 PON 校准路径——电信 XE 与联通版共用同一板型定义，实测可引导
-  （唯一例外见 v1.0.11 / v1.0.12：面板灯的上游定义与真机不符——「电源 / 无线」两盏 GPIO 接反、WPS 线号差一位、宽带与存储两处名称不对、「光纤接入」由 PWM 通道 3 驱动却未声明。构建期由 `scripts/patch_dts_leds.py` 修正 dts，并在内核 `config-7.3` 里打开 `CONFIG_LEDS_PWM`；其余节点名、别名、触发器语义都不变）
+- 不集成 iStore（feed vendor 阶段容易被 defconfig 静默裁掉，换稳定性）
+- 不集成 NaiLink / daed / dae：代理统一 PassWall + xray-core，不下载外部 apk，也不需要 BTF/eBPF 内核项
+- 不打 FTTR V2 SerDes 测试补丁（上游 `#275`/`#323` 是下联从猫的实验性改动，未稳定前不进基线）
+- 除面板灯外不改 DTS、不改内核、不动 PON 校准路径；灯位补丁只改 GPIO/function 与补一个 `pwm-leds` 节点，`lan1` 等 netdev 名与触发器语义保持原样
 - 不碰原厂 `parameter tags` / `wlan` / `usercfg`（光与无线校准在这三块里）
 
+## 已知限制
+
+- 上游 `next` 是滚动分支，编译跟着走，**同一天两次构建可能是两个上游 commit**
+- `qrencode` 在上游 feed 缺失时只提示不阻断，`wg-client` 会退化成打印纯文本配置
+- WireGuard 要公网可达：本机若是二级路由，必须在上游路由器做 UDP 51820 → 本机 WAN IP 的映射
+- 从旧版升级：Lucky 的 `.lkcf` 私有配置**无法迁移**到 Mdns，DDNS / 反代 / 证书要在 Mdns 面板重建
+- 内置的 `mdns` 是预编译二进制，改代码要在 `18110512616/mdns` 出 Release，再回本仓库改 `PKG_VERSION` / `PKG_HASH`
+
 ## 版本记录
+
+### v1.0.21
+
+- **剔除 `prplmesh`，mesh 控制器只留 `zmeshd`**：
+  - `prplmesh` / `prplmesh-helper` 是机型 `DEVICE_PACKAGES` 经 `$(ZTE_WIFI_MESH_PACKAGES)` 强制带进来的，
+    config 写 `=n` 会被 `defconfig` 拉回，所以在源码层剥
+  - `scripts/patch_package_lists.py` 新增 targets/linux/zte/image/boards/community/zte_g7615v2.mk
+    （`DEVICE_PACKAGES` 块里剥 `$(ZTE_WIFI_MESH_PACKAGES)`）；`ZTE_WIFI_MESH_PACKAGES` 变量定义保留在
+    `zte/image/Makefile`，其它机型不受影响
+  - 理由：两套 EasyMesh 控制器（`prplmesh` 与 `zmeshd`）会在 `br-lan` 上抢 1905.1 拓扑；
+    本机选 `zmeshd`（RoomPON 能纳管原厂从猫、`owrt_ubus` 零注入纳管可刷机从设备、漫游策略更细）
+  - config 里补 `# CONFIG_PACKAGE_prplmesh is not set` / `# CONFIG_PACKAGE_prplmesh-helper is not set` 表达意图
+  - CI：Strip 步骤增加机型包清单打印与「不得残留 prplmesh 引用」硬断言；反向断言新增 `prplmesh` / `prplmesh-helper`
+  - 本地已用上游原件跑脚本比对 diff 并验幂等（第二次执行为「已无」）
+
+### v1.0.20
+
+- **包清单精简：主题只留 Vantage + Bootstrap，剔掉 6 个 LuCI 菜单**：
+  - 主题：上游 `ZTE_ONU_COMMON_PACKAGES` 硬编码了 `luci-theme-bootstrap luci-theme-design`，
+    `luci-theme-design` 连带「Design 主题设置」菜单一起不再内置，Bootstrap 保留作兜底
+  - 新增 `scripts/patch_package_lists.py`：构建期按包名 token 从上游
+    `target/linux/zte/image/pon-onus.mk`（`ZTE_ONU_COMMON_PACKAGES`）与
+    `target/linux/zte/zx279133/target.mk`（`DEFAULT_PACKAGES`）里剥掉
+    `luci-theme-design`、`luci-app-zte-sqm` + 中文包、`luci-app-cpufreq` + 中文包（`cpufreq` 调频守护保留，只是没 UI）；
+    逐行拆 token、删空行整行去掉、块尾续行符重新收拾，幂等（重复跑无变化），本地已用上游原件比对 diff 验证
+  - 这三个包是 `DEVICE_PACKAGES` / `DEFAULT_PACKAGES` 强制的，config 里写 `=n` 会被 `defconfig` 拉回 `=y`，
+    所以必须在源码层剥
+  - 「LED 配置」「挂载点」与 `luci-mod-system` 同包，不能删包；新增 `scripts/patch_luci_menu.py`
+    从 `feeds/luci/modules/luci-mod-system/root/usr/share/luci/menu.d/luci-mod-system.json`
+    摘掉 `admin/system/leds`、`admin/system/mounts` 两个 key，其余键顺序与缩进原样保留，
+    改完 `json.loads` 校验一遍；同样幂等
+  - 「磁盘管理」是蓝本 config 里显式开的，直接删 `luci-app-diskman` +
+    `_INCLUDE_lsblk` / `_INCLUDE_btrfs_progs` / 中文包四行
+  - 保留的数据面：`npu-qos` / `sqm-npu-policy` 仍随机型装配（ZTE SQM 只是没面板），`block-mount` 等不碰
+- **新增 Vantage 主题（含仪表盘）**：
+  - 上游 `feeds.conf.default` 只有 packages / luci / routing / telephony 四个 feed，没有 Vantage；
+    workflow 在 `feeds update` 前追加一条
+    `src-git vantage https://github.com/anothaDev/luci-theme-vantage.git^f5bcbb4d0c480df3d6ea86628474cf3699f1ae2b`
+    （pin 到 v1.4.1，与现网设备同版本），并断言 `feeds/vantage/luci-theme-vantage` 存在
+  - config 打开 `luci-theme-vantage` + `luci-i18n-vantage-theme-zh-cn` + `luci-app-vantage` +
+    `luci-i18n-vantage-zh-cn`；主题包自带 `/etc/uci-defaults/30_luci-theme-vantage`，
+    新装时自动把 `luci.main.mediaurlbase` 切到 `/luci-static/vantage`，不用另写首启脚本
+- **新增 ZMesh 无线组网**（上游 `package/fxfall/zmesh` 自带 in-tree，无需 feed）：
+  - config 打开 `zmeshd` + `zmesh-ctl` + `luci-app-zmesh` + `luci-i18n-zmesh-zh-cn`，
+    `CONFIG_ZMESH_BUILD_FULL=y` 把 7 个协议模块（EasyMesh / TPDS / ZTE OEM / ZML2 /
+    ZMesh-Ext / owrt_ubus / AiMesh）全编进 `libzmeshd_ir.so`，不依赖 `zmesh-mod-*` 动态包
+  - `CONFIG_ZMESH_ZTE_ROOMPON=y`（`TARGET_zte` 本来就默认 y）：可直接纳管原厂 ZTE FTTR 从猫
+    （G1615 系，RoomPON TCP 23003/23002），当时与机型已带的 `prplmesh` 并存（v1.0.21 起已剔除）
+  - 不装 `zmesh-agent`：那是给封闭从路由用的受控端微代理，主路由做控制端不需要
+  - 默认**不随系统启动**：上游 `zmesh` 包没有 `rc.d` 链接、`postinst` 里也不 `enable`，
+    固件里是「装好待启用」。这是有意保留的——`zmesh.config` 默认 `enabled=1` 且
+    `fttr_auto_enroll=1`，一旦自己跑起来就会去纳管同 L2 的原厂 FTTR 从猫，
+    所以在面板里手动启用更安全
+- workflow：`Apply .config` 断言由 **21 正向 + 11 反向** 增到 **30 正向 + 17 反向**；
+  反向新增 `luci-theme-design`、`luci-app-cpufreq`、`luci-app-zte-sqm`、`luci-app-diskman`
+  与 `lucky` / `luci-app-lucky`（补上此前 manifest 层才有、config 层漏掉的 Lucky 断言）
+- README / 内置组件表 / 不内置清单 / 仓库结构 / 断言清单同步
 
 ### v1.0.19
 
