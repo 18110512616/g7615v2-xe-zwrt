@@ -7,6 +7,12 @@
     target/linux/zte/zx279133/target.mk                    DEFAULT_PACKAGES
     target/linux/zte/image/boards/community/zte_g7615v2.mk DEVICE_PACKAGES
 
+还有一类藏在 Kconfig 的 select 里，优先级比 config 的 =n 和 .mk 的剥离都高：
+
+    target/linux/zte/image/Config.in  ZTE_ZX279133_ROUTER_SQM_DEPS
+        select PACKAGE_luci-app-zte-sqm if PACKAGE_luci-mod-admin-full
+        → 只要 luci-mod-admin-full 在，SQM 面板必然被拉回来，只能摘掉这行 select
+
 本脚本在构建期按「包名 token」精确删除，其余 token、缩进、续行符原样保留；
 删空的行整行去掉，并把块尾续行符重新收拾干净（最后一行不能带 `\\`）。
 
@@ -49,6 +55,18 @@ TARGETS = {
 }
 
 VAR_RE = re.compile(r"^\s*(?P<var>[A-Z0-9_]+)\s*(?::|\+)?=\s*(?P<rest>.*)$")
+
+# 文件 → [(正则, 说明)]：整行删除。
+# 有些包不是写在包清单里，而是靠 Kconfig 的 select 从 luci-mod-admin-full 那边强行拉进来，
+# 优先级高于 config 的 =n 与 .mk 的剥离，只能把 select 这行摘掉。
+LINE_DROP = {
+    "target/linux/zte/image/Config.in": [
+        (
+            r"^\s*select\s+PACKAGE_luci-app-zte-sqm\b.*$",
+            "luci-app-zte-sqm（ZTE_ZX279133_ROUTER_SQM_DEPS 的 select）",
+        ),
+    ],
+}
 
 
 def split_tokens(line: str):
@@ -124,6 +142,21 @@ def process(path: Path, var_names, strip_names):
     return changed
 
 
+def drop_lines(path: Path, rules):
+    """按正则整行删除，返回删掉的说明列表。幂等：已删则没有匹配。"""
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept, dropped = [], []
+    for line in lines:
+        hit = next((desc for pat, desc in rules if re.search(pat, line)), None)
+        if hit:
+            dropped.append(hit)
+        else:
+            kept.append(line)
+    if dropped:
+        path.write_text("".join(kept), encoding="utf-8")
+    return dropped
+
+
 def main():
     if len(sys.argv) != 2:
         print("用法: patch_package_lists.py <zwrt 源码根目录>", file=sys.stderr)
@@ -144,6 +177,21 @@ def main():
         leftover = [n for n in strip_names if re.search(r"(^|\s)" + re.escape(n) + r"(\s|\\|$)", text)]
         if leftover:
             print(f"::error::{rel} 里仍有残留包: {leftover}", file=sys.stderr)
+            rc = 1
+
+    for rel, rules in LINE_DROP.items():
+        f = root / rel
+        if not f.is_file():
+            print(f"::error::找不到 {rel}", file=sys.stderr)
+            rc = 1
+            continue
+        print(f"[patch] {rel}")
+        dropped = drop_lines(f, rules)
+        print(f"  select 行: 摘掉 {dropped or '（已无）'}")
+        text = f.read_text(encoding="utf-8")
+        leftover = [desc for pat, desc in rules if re.search(pat, text, re.MULTILINE)]
+        if leftover:
+            print(f"::error::{rel} 里仍有残留 select: {leftover}", file=sys.stderr)
             rc = 1
     return rc
 

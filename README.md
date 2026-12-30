@@ -4,7 +4,7 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.0.21** |
+| 版本 | **v1.0.22** |
 | 上游 | `fxfall/ZWRT@next`，每次构建实时拉 HEAD，不锁 commit；Release tag 与说明里记录上游短 SHA |
 | 板型 | 复用上游 `zte_g7615v2`（`vid=77`、256 MiB SPI-NAND、kernel `16m@0x1700000` + ubi `216m@0x2700000`） |
 | 固件版本 | `DISTRIB_REVISION` = `r<构建号>-<本仓库短SHA>`，例如 `r43-f725476` |
@@ -112,7 +112,7 @@ gh workflow run build.yml -f publish_release=true
 
 正向断言（少一项即失败）：目标平台 3 项、`INITRAMFS`/`SQUASHFS`、`CCACHE`、`luci-app-fwupdate`、`luci-app-ttyd`、`mdns`、`luci-app-mdns`、`luci-app-passwall` + 中文包 + `_INCLUDE_Xray`、`xray-core`、`kmod-nft-tproxy`、`kmod-nft-socket`、`v2ray-geoip`、`v2ray-geosite`、`kmod-wireguard`、`wireguard-tools`、`luci-proto-wireguard`、`wg-server`、`zmeshd`、`zmesh-ctl`、`luci-app-zmesh` + 中文包、`luci-theme-bootstrap`、`luci-theme-vantage` + 主题中文包、`luci-app-vantage` + 中文包、`openssh-sftp-server`。
 
-反向断言（出现即失败）：`dae` 四件、PassWall 的 SingBox/Hysteria 开关、`sing-box`、`luci-app-wol`、`luci-app-upnp`、`luci-app-ddns`、`ddns-scripts-cloudflare`、`lucky` / `luci-app-lucky`、`luci-theme-design`、`luci-app-cpufreq`、`luci-app-zte-sqm`、`luci-app-diskman`、`prplmesh` / `prplmesh-helper`。
+反向断言（出现即失败）：`dae` 四件、PassWall 的 SingBox/Hysteria 开关、`sing-box`、`luci-app-wol`、`luci-app-upnp`、`luci-app-ddns`、`ddns-scripts-cloudflare`、`lucky` / `luci-app-lucky`、`luci-theme-design`、`luci-app-cpufreq`、`luci-app-zte-sqm` + 中文包、`luci-app-diskman`、`prplmesh` / `prplmesh-helper`。
 
 ## 仓库结构
 
@@ -227,6 +227,20 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 内置的 `mdns` 是预编译二进制，改代码要在 `18110512616/mdns` 出 Release，再回本仓库改 `PKG_VERSION` / `PKG_HASH`
 
 ## 版本记录
+
+### v1.0.22
+
+- **修复 v1.0.20 精简被 Kconfig `select` 倒灌的问题**（v1.0.21 构建在 Apply .config 断言处失败）：
+  - 现象：`strip` 已从 `pon-onus.mk` 剥掉 `luci-app-zte-sqm`，`defconfig` 后
+    `CONFIG_PACKAGE_luci-app-zte-sqm=y` 又回来了，反向断言直接失败
+  - 根因：`target/linux/zte/image/Config.in` 的 `ZTE_ZX279133_ROUTER_SQM_DEPS` 里有
+    `select PACKAGE_luci-app-zte-sqm if PACKAGE_luci-mod-admin-full`——
+    Kconfig 的 `select` 优先级高于 config 的 `=n`，也高于 `.mk` 里的剥离
+  - 修法：`scripts/patch_package_lists.py` 新增「整行删除」能力（`LINE_DROP`），
+    摘掉这一行 select；`npu-qos` / `sqm-npu-policy` 的数据面 select 保留不动
+  - CI：Strip 步骤增加「Config.in 剩余 select」打印与「不得残留 SQM 面板 select」硬断言；
+    反向断言新增 `luci-i18n-zte-sqm-zh-cn`
+  - 本地已用上游稀疏克隆的原始 `Config.in` 验证：只删 1 行，重复执行输出「已无」
 
 ### v1.0.21
 

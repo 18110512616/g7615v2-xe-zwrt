@@ -210,11 +210,18 @@ jobs:
           grep -n -A 15 '^ZTE_ONU_COMMON_PACKAGES' zwrt/target/linux/zte/image/pon-onus.mk
           grep -n -B 3 -A 1 'autocore' zwrt/target/linux/zte/zx279133/target.mk
           grep -n -A 12 '^  DEVICE_PACKAGES' zwrt/target/linux/zte/image/boards/community/zte_g7615v2.mk
+          echo "===== Config.in 剩余 select ====="
+          grep -n 'select PACKAGE_luci' zwrt/target/linux/zte/image/Config.in
           # prplmesh 必须已经从机型包清单里剥掉（mesh 控制器只留 zmeshd）
           if grep -q 'ZTE_WIFI_MESH_PACKAGES' zwrt/target/linux/zte/image/boards/community/zte_g7615v2.mk; then
             echo "::error::机型 DEVICE_PACKAGES 里仍有 prplmesh 引用"; exit 1
           fi
           echo "OK      机型包清单已不含 prplmesh"
+          # Kconfig 的 select 会把 SQM 面板从 luci-mod-admin-full 那边强拉回来
+          if grep -q 'select PACKAGE_luci-app-zte-sqm' zwrt/target/linux/zte/image/Config.in; then
+            echo "::error::Config.in 仍有 luci-app-zte-sqm 的 select"; exit 1
+          fi
+          echo "OK      Config.in 已无 SQM 面板 select"
           # bootstrap 必须还在（design 删掉后 LuCI 不能一个主题都不剩）
           grep -q 'luci-theme-bootstrap' zwrt/target/linux/zte/image/pon-onus.mk \
             && echo "OK      luci-theme-bootstrap 保留" \
@@ -305,6 +312,7 @@ jobs:
             CONFIG_PACKAGE_luci-theme-design \
             CONFIG_PACKAGE_luci-app-cpufreq \
             CONFIG_PACKAGE_luci-app-zte-sqm \
+            CONFIG_PACKAGE_luci-i18n-zte-sqm-zh-cn \
             CONFIG_PACKAGE_luci-app-diskman \
             CONFIG_PACKAGE_prplmesh \
             CONFIG_PACKAGE_prplmesh-helper \
