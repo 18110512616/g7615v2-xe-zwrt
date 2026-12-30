@@ -1,7 +1,7 @@
 name: Build G7615V2-XE ZWRT
 
 # ZTE ZXHN G7615V2-XE（电信版）ZWRT 固件云编译
-# 自动跟随上游：每小时检查 fxfall/ZWRT@next，有新提交就自动编译并发布 Release
+# 自动跟随上游：每小时检查 fxfall/ZWRT@master，有新提交就自动编译并发布 Release
 # 手动触发：Actions → Build G7615V2-XE ZWRT → Run workflow（无论上游是否有变化都强制编译）
 # 首次约 60~90 分钟（建 ccache），后续约 15~25 分钟
 # 产物：squashfs-sysupgrade.bin / initramfs.itb / initramfs-mod.itb / fdt-1.dtb
@@ -14,7 +14,7 @@ on:
         required: false
         default: "true"
   schedule:
-    # 每小时检查一次上游 next HEAD；无新提交时只跑 check job，不编译
+    # 每小时检查一次上游 master HEAD；无新提交时只跑 check job，不编译
     - cron: "0 * * * *"
 
 permissions:
@@ -33,20 +33,20 @@ jobs:
       changed: ${{ steps.upstream.outputs.changed }}
       sha: ${{ steps.upstream.outputs.sha }}
     steps:
-      - name: Compare upstream fxfall/ZWRT@next with latest release
+      - name: Compare upstream fxfall/ZWRT@master with latest release
         id: upstream
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          SHA=$(git ls-remote https://github.com/fxfall/ZWRT.git refs/heads/next | awk '{print $1}')
+          SHA=$(git ls-remote https://github.com/fxfall/ZWRT.git refs/heads/master | awk '{print $1}')
           if [ -z "$SHA" ]; then
-            echo "::error::无法读取 fxfall/ZWRT next HEAD"
+            echo "::error::无法读取 fxfall/ZWRT master HEAD"
             exit 1
           fi
           SHORT=$(printf '%s' "$SHA" | cut -c1-7)
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "上游 fxfall/ZWRT@next HEAD: $SHA"
+          echo "上游 fxfall/ZWRT@master HEAD: $SHA"
           LATEST_TAG=$(curl -fsSL \
             -H "Authorization: Bearer ${GH_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
@@ -99,10 +99,10 @@ jobs:
             qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time \
             uglifyjs upx-ucl unzip wget xmlto xsltproc xxd zlib1g-dev zstd
 
-      - name: Clone fxfall/ZWRT (next)
+      - name: Clone fxfall/ZWRT (master)
         id: zwrt
         run: |
-          git clone --depth=1 -b next https://github.com/fxfall/ZWRT.git zwrt
+          git clone --depth=1 -b master https://github.com/fxfall/ZWRT.git zwrt
           SHA=$(git -C zwrt rev-parse --short HEAD)
           FULL=$(git -C zwrt rev-parse HEAD)
           DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')
@@ -406,7 +406,7 @@ jobs:
           body: |
             ### ZTE ZXHN G7615V2-XE（电信版）ZWRT 固件
 
-            - 上游：`fxfall/ZWRT@next` (`${{ steps.zwrt.outputs.full }}`)
+            - 上游：`fxfall/ZWRT@master` (`${{ steps.zwrt.outputs.full }}`)
             - 版本号：`r${{ github.run_number }}-` + 本仓库短 SHA（写入 `DISTRIB_REVISION`；内置「状态 → 固件更新」据此判断新版本，检查源已指向本仓库，不再检查上游默认的 `cnjn/immortalwrt`）
             - 配置：`configs/g7615v2-xe.config`
             - 板型：`zte_g7615v2`（vid=77，256M SPI-NAND，kernel 16m@0x1700000 + ubi 216m@0x2700000）

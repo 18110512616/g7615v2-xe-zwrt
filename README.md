@@ -1,11 +1,11 @@
 # G7615V2-XE ZWRT 固件
 
-面向 **ZTE ZXHN G7615V2-XE（电信版）** 的 OpenWrt/ZWRT 固件云编译仓库：跟随上游 `fxfall/ZWRT@next` 实时编译，补上电信版首刷必需的可写内存版、面板灯修正，以及自己维护的 Mdns / WireGuard 服务端包。
+面向 **ZTE ZXHN G7615V2-XE（电信版）** 的 OpenWrt/ZWRT 固件云编译仓库：跟随上游 `fxfall/ZWRT@master` 实时编译，补上电信版首刷必需的可写内存版、面板灯修正，以及自己维护的 Mdns / WireGuard 服务端包。
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.0.23** |
-| 上游 | `fxfall/ZWRT@next`，每次构建实时拉 HEAD，不锁 commit；Release tag 与说明里记录上游短 SHA |
+| 版本 | **v1.0.24** |
+| 上游 | `fxfall/ZWRT@master`，每次构建实时拉 HEAD，不锁 commit；Release tag 与说明里记录上游短 SHA |
 | 板型 | 复用上游 `zte_g7615v2`（`vid=77`、256 MiB SPI-NAND、kernel `16m@0x1700000` + ubi `216m@0x2700000`） |
 | 固件版本 | `DISTRIB_REVISION` = `r<构建号>-<本仓库短SHA>`，例如 `r43-f725476` |
 | 实测 | 电信 XE 真机：引导、13 盏面板灯逐盏核对、MT7916 无线、PON、2.5G 口、SFP+ |
@@ -81,7 +81,7 @@ gh workflow run build.yml -f publish_release=true
 
 `schedule` 每小时整点跑一次 `check` job：
 
-- 取 `fxfall/ZWRT@next` HEAD，与**最新 Release tag 里的上游短 SHA** 比对
+- 取 `fxfall/ZWRT@master` HEAD，与**最新 Release tag 里的上游短 SHA** 比对
 - 有新提交 → 跑完整构建并发 Release；没有 → 只跑 `check`（几秒）就结束
 - `concurrency: build-<ref>` 且 `cancel-in-progress: false`：同时只跑一个构建，新调度排队，不会把正在进行的首刷杀掉
 - 手动 Run workflow 不看比对结果，始终强制编译
@@ -94,7 +94,7 @@ gh workflow run build.yml -f publish_release=true
 | 步骤 | 关键动作 |
 |---|---|
 | `check` | `git ls-remote` 取上游 HEAD，与最新 Release tag 比对 |
-| `Clone fxfall/ZWRT (next)` | `--depth=1` 克隆；算出 `sha` / `full` / `date` / `tag=g7615v2xe-<日期>-<短SHA>-r<构建号>` |
+| `Clone fxfall/ZWRT (master)` | `--depth=1` 克隆；算出 `sha` / `full` / `date` / `tag=g7615v2xe-<日期>-<短SHA>-r<构建号>` |
 | `Set firmware revision & fwupdate source` | 写 `zwrt/version` = `r<构建号>-<本仓库短SHA>`，用 `getver.sh` 回读校验；装 `board/96-fwupdate-repo` 进 `base-files` |
 | `Patch board DTS (panel LED mapping)` | `scripts/patch_dts_leds.py` 原地改 dts；断言 `function=internet/storage`、`led-wps`、`pwm-leds`；把 `config-7.3` 的 `CONFIG_LEDS_PWM` 从 `not set` 改成 `=y` |
 | `Restore ccache & dl` | `actions/cache` 恢复 `zwrt/.ccache` 与 `zwrt/dl`，key 跟 `configs/**`、`scripts/**` 的 hash 走 |
@@ -220,13 +220,17 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 
 ## 已知限制
 
-- 上游 `next` 是滚动分支，编译跟着走，**同一天两次构建可能是两个上游 commit**
+- 上游 `master` 是滚动分支，编译跟着走，**同一天两次构建可能是两个上游 commit**
 - `qrencode` 在上游 feed 缺失时只提示不阻断，`wg-client` 会退化成打印纯文本配置
 - WireGuard 要公网可达：本机若是二级路由，必须在上游路由器做 UDP 51820 → 本机 WAN IP 的映射
 - 从旧版升级：Lucky 的 `.lkcf` 私有配置**无法迁移**到 Mdns，DDNS / 反代 / 证书要在 Mdns 面板重建
 - 内置的 `mdns` 是预编译二进制，改代码要在 `18110512616/mdns` 出 Release，再回本仓库改 `PKG_VERSION` / `PKG_HASH`
 
 ## 版本记录
+
+### v1.0.24
+
+- **CI 上游分支 `next` 改为 `master`**：上游已把 `next` 并入 `master` 并删除该分支，蓝本 `build.yml` 里 `git ls-remote refs/heads/next` 与 `git clone -b next` 会在 check / clone 阶段直接报错退出；两处拉取引用及相关文案一并改指 `master`，定时与手动编译才能正常取到上游 HEAD。
 
 ### v1.0.23
 
@@ -443,7 +447,7 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 ### v1.0.9
 
 - 开启自动跟随上游：workflow 增加 `schedule`（每小时整点）；新增 `check` job，用
-  `git ls-remote` 读取 `fxfall/ZWRT@next` HEAD，并与最新 Release tag 中的上游短 SHA 比对，
+  `git ls-remote` 读取 `fxfall/ZWRT@master` HEAD，并与最新 Release tag 中的上游短 SHA 比对，
   有新提交才自动构建并发布 Release，无变化时只跑校验、跳过编译
 - 手动 `workflow_dispatch` 保持原有强制编译行为
 - `concurrency` 的 `cancel-in-progress` 由 `true` 改为 `false`：构建排队不打断，
@@ -530,7 +534,7 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 
 - 建立仓库：`configs/g7615v2-xe.config`（PassWall + Hysteria2、fwupdate、ttyd、UPnP、WOL、DDNS-Cloudflare、DiskMan、openssh-sftp-server）
 - `scripts/fit_patch.py`：FIT/DTB 只读中和 + hash 重算 + 双子镜像校验，输出与原实测 `-mod.itb` 逐字节一致
-- `.github/workflows/build.yml`：上游 `next` 拉取 → ccache → config 断言 → 编译 → 三种产物 + `SHA256SUMS` → Release
+- `.github/workflows/build.yml`：上游 `master` 拉取 → ccache → config 断言 → 编译 → 三种产物 + `SHA256SUMS` → Release
 - `docs/FLASH-XE.md`：电信版刷机顺序、生效判据、红线表、原厂/ZWRT 分区对照
 
 ## 免责
