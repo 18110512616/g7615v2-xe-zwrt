@@ -357,7 +357,7 @@ jobs:
           cp -v "${SYS}" "release/${FWUP_IMG}"
           echo "fwimg=${FWUP_IMG}" >> "$GITHUB_OUTPUT"
           MF=$(ls zwrt/bin/targets/zte/zx279133/*.manifest | head -1)
-          for p in zte-fttrd luci-app-zte-fttr kmod-mt7915e luci-app-fwupdate luci-app-passwall luci-i18n-passwall-zh-cn xray-core mdns luci-app-mdns luci-app-ttyd kmod-wireguard wireguard-tools luci-proto-wireguard wg-server; do
+          for p in zte-fttrd luci-app-zte-fttr kmod-mt7915e luci-app-fwupdate luci-app-passwall luci-i18n-passwall-zh-cn xray-core mdns luci-app-mdns luci-app-ttyd kmod-wireguard wireguard-tools luci-proto-wireguard wg-server zmeshd zmesh-ctl luci-app-zmesh luci-i18n-zmesh-zh-cn; do
             grep -q "^${p} " "$MF" && echo "manifest: ${p} 在固件内" || echo "::warning::manifest: ${p} 不在固件内"
           done
           # qrencode 可选：上游 feed 没有就降级（wg-client 会打纯文本配置）

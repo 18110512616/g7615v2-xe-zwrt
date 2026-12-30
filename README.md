@@ -4,7 +4,7 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.0.22** |
+| 版本 | **v1.0.23** |
 | 上游 | `fxfall/ZWRT@next`，每次构建实时拉 HEAD，不锁 commit；Release tag 与说明里记录上游短 SHA |
 | 板型 | 复用上游 `zte_g7615v2`（`vid=77`、256 MiB SPI-NAND、kernel `16m@0x1700000` + ubi `216m@0x2700000`） |
 | 固件版本 | `DISTRIB_REVISION` = `r<构建号>-<本仓库短SHA>`，例如 `r43-f725476` |
@@ -227,6 +227,11 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 内置的 `mdns` 是预编译二进制，改代码要在 `18110512616/mdns` 出 Release，再回本仓库改 `PKG_VERSION` / `PKG_HASH`
 
 ## 版本记录
+
+### v1.0.23
+
+- **CI manifest 硬校验补 ZMesh 四包**：收集产物阶段的镜像清单断言原先只覆盖 PassWall / Mdns / WireGuard 等，`zmeshd` / `zmesh-ctl` / `luci-app-zmesh` / `luci-i18n-zmesh-zh-cn` 未纳入兜底核对；现补进同一份 manifest 校验清单，防止后续 defconfig 把 zmesh 控制端或中文包悄悄裁掉而不报错。
+  - 背景：r49 实测 zmesh 面板整页英文，拆镜像核实 `zmesh.zh-cn.lmo`（1055 条译文）完整编入，根因是刷机后浏览器/LuCI 缓存旧 translations 脚本，清缓存强刷即恢复，非固件缺陷。
 
 ### v1.0.22
 
