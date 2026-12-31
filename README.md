@@ -4,7 +4,7 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.0.26** |
+| 版本 | **v1.0.27** |
 | 上游 | `fxfall/ZWRT@master`，每次构建实时拉 HEAD，不锁 commit；Release tag 与说明里记录上游短 SHA |
 | 板型 | 复用上游 `zte_g7615v2`（`vid=77`、256 MiB SPI-NAND、kernel `16m@0x1700000` + ubi `216m@0x2700000`） |
 | 固件版本 | `DISTRIB_REVISION` = `r<构建号>-<本仓库短SHA>`，例如 `r43-f725476` |
@@ -96,7 +96,7 @@ gh workflow run build.yml -f publish_release=true
 | `check` | `git ls-remote` 取上游 HEAD，与最新 Release tag 比对 |
 | `Clone fxfall/ZWRT (master)` | `--depth=1` 克隆；算出 `sha` / `full` / `date` / `tag=g7615v2xe-<日期>-<短SHA>-r<构建号>` |
 | `Set firmware revision & fwupdate source` | 写 `zwrt/version` = `r<构建号>-<本仓库短SHA>`，用 `getver.sh` 回读校验；装 `board/96-fwupdate-repo` 进 `base-files` |
-| `Patch board DTS (panel LED mapping)` | `scripts/patch_dts_leds.py` 原地改 dts；断言 `function=internet/storage`、`led-wps`、`pwm-leds`；把 `config-7.3` 的 `CONFIG_LEDS_PWM` 从 `not set` 改成 `=y` |
+| `Patch board DTS (panel LED mapping)` | `scripts/patch_dts_leds.py` 原地改 dts：power/wlan 交换 GPIO、WPS 线号 5→6，宽带 `led-net` net→internet、存储 `led-usb` USB→storage、光纤 `led-pon` pon→fiber；断言 `function=internet/storage/fiber`、`led-wps`、`pwm-leds`；不再改动内核 config（`kmod-leds-pwm` 由机型 mk 选取） |
 | `Restore ccache & dl` | `actions/cache` 恢复 `zwrt/.ccache` 与 `zwrt/dl`，key 跟 `configs/**`、`scripts/**` 的 hash 走 |
 | `Purge Go module cache` | 删 `zwrt/dl/go-mod-cache`（半截缓存会让 Go 生态包报子包缺失） |
 | `Update & install feeds` | 先往 `feeds.conf.default` 追加 Vantage 主题 feed（`^f5bcbb4` 锁 v1.4.1），再 `feeds update -a` + `install -a`，断言 `feeds/luci`、`feeds/vantage/luci-theme-vantage` 存在（不装 feed 直接 defconfig 会把所有 `luci-app-*` 静默裁成 n） |
@@ -155,14 +155,14 @@ apk list --installed | grep -E 'mdns|passwall|xray|wireguard'
 
 ## 面板指示灯（13 盏，真机逐盏核对）
 
-面板共 13 盏，按丝印从左到右：电源、光纤接入、光信号、宽带、光下联、2.5G口、iTV、千兆口3、千兆口4、电话、无线、WPS、存储。做法是把灯全灭后一次只点一盏，看物理丝印亮哪个。上游 dts 有四处与实际不符（两盏接反、一盏线号差一位、两盏名字不符、一盏 PWM 灯未声明），构建期由 `scripts/patch_dts_leds.py` 修掉：
+面板共 13 盏，按丝印从左到右：电源、光纤接入、光信号、宽带、光下联、2.5G口、iTV、千兆口3、千兆口4、电话、无线、WPS、存储。做法是把灯全灭后一次只点一盏，看物理丝印亮哪个。上游 dts 有四处与实际不符（两盏接反、一盏线号差一位、三盏 function 名不符），构建期由 `scripts/patch_dts_leds.py` 修掉：
 
 | 位置 | 丝印 | sysfs | 实际驱动 | 上游写法 | 处理 |
 |---|---|---|---|---|---|
 | 1 | 电源 | `green:power` | `gpio1 6` | `gpio1 13` ❌ | 换 GPIO，`default-state=on` 常亮 |
-| 2 | 光纤接入 | `green:fiber` | PWM 通道 3（`pwm@14f10000`） | 未声明 | 补 `pwm-leds` 节点，1 kHz 调光，需 `CONFIG_LEDS_PWM` |
+| 2 | 光纤接入 | `green:fiber` | PWM 通道 3（`pwm@14f10000`） | `led-pon` / `pon` ⚠ | 复用上游已有 pwm 节点，只改 function `pon`→`fiber` |
 | 3 | 光信号 | `red:los` | `gpio1 11` | `los` ✅ | — |
-| 4 | 宽带 | `green:internet` | `gpio1 12` | 叫 `pon` | 只改名 |
+| 4 | 宽带 | `green:internet` | `gpio1 12` | `led-net` / `net` ⚠ | 只改名 `net`→`internet` |
 | 5 | 光下联 | `green:fttr` | `&zx279201` 线 1 | 已声明 ✅ | 保留，只校验它不抢占 1/11/12 三盏 |
 | 6 | 2.5G口 | `green:lan1` | `gpio4 2` | `lan1` ✅ | 名字不能改（同时是 netdev 名，改名后灯不跟链路） |
 | 7/8/9 | iTV / 千兆口3 / 千兆口4 | `green:lan2` / `lan3` / `lan4` | `gpio4 3/4/5` | ✅ | — |
@@ -227,6 +227,13 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 内置的 `mdns` 是预编译二进制，改代码要在 `18110512616/mdns` 出 Release，再回本仓库改 `PKG_VERSION` / `PKG_HASH`
 
 ## 版本记录
+
+### v1.0.27
+
+- **对齐上游已合入的 LED DTS，修复「Patch board DTS」步骤节点映射挂错导致的构建失败（#57）**：上游 PR #841 已被 maintainer 本地验收后手工合入 `master`（DTS 全部 GPIO/LED 修正采纳，`g7615v2` / `g7615v2-nowifi` DTB 均编译通过）。蓝本脚本此前把 PWM 光纤灯节点 `led-pon` 误当成宽带灯去改名 `internet`，而上游宽带灯节点实为 `led-net`（旧 function `net`）；合入后 `led-pon` 已是 `fiber`，脚本两头匹配不上即退出。
+  - `scripts/patch_dts_leds.py` 改名映射拆成三组正确对应：`led-net` net→internet、`led-usb` USB→storage、`led-pon` pon→fiber；删除"上游未声明、需新增 `led-fiber` pwm 节点"的旧逻辑——上游旧态已带 `led-pon` pwm 节点（通道 3、`PWM_POLARITY_INVERTED`），只改 function，不新增节点。
+  - **移除构建期手动强开 `CONFIG_LEDS_PWM=y`**（`build.yml` 的 sed + 断言）：上游口径 `CONFIG_PWM=y` 已自动启用 PWM_SUPPORT、机型 mk 已选 `kmod-leds-pwm`；强把内核 `LEDS_PWM` 拉成 `=y` 反而会让 `kmod-leds-pwm` 打包缺失 `leds-pwm.ko`。DTS 侧 pwm-leds / fiber / 通道 3 断言保留。
+  - CI 与 DTB 核验脚本断言、节点名同步对齐（`led-pon`、function fiber、pwm 通道 3）；本地对上游 `master` 目标态幂等 rc=0，对旧 parent DTS 改写后与目标态逐节点一致，二次复跑幂等。
 
 ### v1.0.26
 
@@ -403,8 +410,10 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
   `pwm@14f10000` 通道 3 占空比 0% → 灭、100% → 亮（1 kHz 稳定不闪）
 - **新增 `pwm-leds` 节点**：`led-fiber`（`green:fiber`，`pwms = <&pwm 3 1000000 0>`，`max-brightness=1`，`default-state=on`），
   由 `scripts/patch_dts_leds.py` 幂等追加，`/sys/class/leds/green:fiber/brightness` 即可开关这盏
+  （注：该"新增节点"做法已在 v1.0.27 移除——上游 master 自带 `led-pon` pwm 节点，只改 function）
 - **内核打开 `CONFIG_LEDS_PWM`**：上游 `target/linux/zte/zx279133/config-7.3` 里是 `not set`，构建期 sed 打开并断言，
   否则 dts 里的 `pwm-leds` 节点没有驱动接管、这盏灯依旧不亮
+  （注：该手动强开已在 v1.0.27 移除，见对应条目）
 - CI 断言扩充：dts 侧检查 `pwm-leds` / `pwms = <&pwm 3 1000000 0>` / `CONFIG_LEDS_PWM=y`；
   DTB 侧增加 `function = "fiber"` 与 `pwm-leds` 节点校验
 - 版本锚点 `README` 面板表、`docs/FLASH-XE.md` 验收表同步：13 盏里 **12 盏软件可控**，只剩「光下联」由 FTTR 硬件直连

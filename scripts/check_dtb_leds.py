@@ -10,9 +10,9 @@
     电源  led-power  gpio1 6   function power
     无线  led-wlan   gpio1 13  function wlan
     WPS   led-wps    gpio0 6   function wps
-    宽带  led-pon    function internet（GPIO gpio1 12 不变）
+    宽带  led-net    function internet（GPIO gpio1 12 不变）
     存储  led-usb    function storage（GPIO gpio0 13 不变）
-    光纤  led-fiber  pwm-leds 通道 3，function fiber
+    光纤  led-pon    pwm-leds 通道 3，function fiber
     光下联  led-fttr   &zx279201 1  function fttr（上游 2026-12 起声明，保留；
             只要求不抢占 power/wlan/wps 的控制器与线号）
 """
