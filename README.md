@@ -4,7 +4,7 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.0.25** |
+| 版本 | **v1.0.26** |
 | 上游 | `fxfall/ZWRT@master`，每次构建实时拉 HEAD，不锁 commit；Release tag 与说明里记录上游短 SHA |
 | 板型 | 复用上游 `zte_g7615v2`（`vid=77`、256 MiB SPI-NAND、kernel `16m@0x1700000` + ubi `216m@0x2700000`） |
 | 固件版本 | `DISTRIB_REVISION` = `r<构建号>-<本仓库短SHA>`，例如 `r43-f725476` |
@@ -100,7 +100,7 @@ gh workflow run build.yml -f publish_release=true
 | `Restore ccache & dl` | `actions/cache` 恢复 `zwrt/.ccache` 与 `zwrt/dl`，key 跟 `configs/**`、`scripts/**` 的 hash 走 |
 | `Purge Go module cache` | 删 `zwrt/dl/go-mod-cache`（半截缓存会让 Go 生态包报子包缺失） |
 | `Update & install feeds` | 先往 `feeds.conf.default` 追加 Vantage 主题 feed（`^f5bcbb4` 锁 v1.4.1），再 `feeds update -a` + `install -a`，断言 `feeds/luci`、`feeds/vantage/luci-theme-vantage` 存在（不装 feed 直接 defconfig 会把所有 `luci-app-*` 静默裁成 n） |
-| `Strip hardcoded upstream packages & LuCI menus` | `scripts/patch_package_lists.py` 从 `pon-onus.mk` 的 `ZTE_ONU_COMMON_PACKAGES` 剥掉 design、zte-sqm 面板、从 `target.mk` 的 `DEFAULT_PACKAGES` 剥掉 cpufreq 面板两件；`scripts/patch_luci_menu.py` 从 `luci-mod-system.json` 摘掉 leds / mounts 两个菜单项；两个脚本都幂等，改完立即回读断言 |
+| `Strip hardcoded upstream packages & LuCI menus` | `scripts/patch_package_lists.py` 从 `pon-onus.mk` 的 `ZTE_ONU_COMMON_PACKAGES` 剥掉 design、zte-sqm 面板、从 board 级 `zte/Makefile` 的 `DEFAULT_PACKAGES` 剥掉 cpufreq 面板两件；`scripts/patch_luci_menu.py` 从 `luci-mod-system.json` 摘掉 leds / mounts 两个菜单项；两个脚本都幂等，改完立即回读断言 |
 | `Vendor in-tree packages` | `packages/*/` 逐个 `cp -a` 到 `zwrt/package/`，然后 `rm -rf zwrt/tmp` 强制重扫 |
 | `Apply .config` | 拷 `configs/g7615v2-xe.config`，追加 `CONFIG_DEVEL/CCACHE` 兜底，`make defconfig` 后跑 **30 项正向断言 + 17 项反向断言** |
 | `Download sources` | `make download -j$(nproc)`，失败降 `-j1`，最后删掉 `<1 KB` 的残片 |
@@ -227,6 +227,12 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 内置的 `mdns` 是预编译二进制，改代码要在 `18110512616/mdns` 出 Release，再回本仓库改 `PKG_VERSION` / `PKG_HASH`
 
 ## 版本记录
+
+### v1.0.26
+
+- **修复上游包清单重构导致 CPUFreq 面板倒灌、构建断言失败（#55 / #56）**：`Apply .config` 阶段反向断言 `CONFIG_PACKAGE_luci-app-cpufreq 不应存在` 失败。上游把 `luci-app-cpufreq` + 中文包从 subtarget 的 `target/linux/zte/zx279133/target.mk` 挪到了 board 级 `target/linux/zte/Makefile` 的 `DEFAULT_PACKAGES`，蓝本剥包脚本仍盯旧 `target.mk` 路径，落空后面板被 defconfig 拉回 `=y`。
+  - `scripts/patch_package_lists.py` 把 CPUFreq 两件的剥离目标改指 `target/linux/zte/Makefile`（board 级 DEFAULT_PACKAGES）；旧 `target.mk` 已无 DEFAULT_PACKAGES 块，条目移除。
+  - 本地浅克隆上游 `master` 套脚本实跑 rc=0：`zte/Makefile` 剥掉 cpufreq 两件、`autocore` 保留，块尾续行符收尾合法、无残留；复跑幂等不报错。
 
 ### v1.0.25
 

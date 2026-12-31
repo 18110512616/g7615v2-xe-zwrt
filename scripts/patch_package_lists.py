@@ -4,7 +4,7 @@
 上游把一批包写死在四处，config 里关不掉（DEVICE_PACKAGES / DEFAULT_PACKAGES 会强制 =y）：
 
     target/linux/zte/image/pon-onus.mk                     ZTE_ONU_COMMON_PACKAGES
-    target/linux/zte/zx279133/target.mk                    DEFAULT_PACKAGES
+    target/linux/zte/Makefile                              DEFAULT_PACKAGES（board 级）
     target/linux/zte/image/boards/community/zte_g7615v2.mk DEVICE_PACKAGES
 
 还有一类藏在 Kconfig 的 select 里，优先级比 config 的 =n 和 .mk 的剥离都高：
@@ -36,7 +36,9 @@ TARGETS = {
             "luci-i18n-zte-sqm-zh-cn",
         ],
     ),
-    "target/linux/zte/zx279133/target.mk": (
+    # 上游重构后 CPUFreq 面板两件在 board 级 Makefile 的 DEFAULT_PACKAGES（旧 subtarget
+    # target.mk 已不再有 DEFAULT_PACKAGES 块），从这里剥；调频守护保留，只是没 UI。
+    "target/linux/zte/Makefile": (
         ["DEFAULT_PACKAGES"],
         [
             "luci-app-cpufreq",           # CPU 性能优化调节面板（cpufreq 调频守护保留，只是没 UI）
