@@ -4,7 +4,7 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.0.27** |
+| 版本 | **v1.0.28** |
 | 上游 | `fxfall/ZWRT@master`，每次构建实时拉 HEAD，不锁 commit；Release tag 与说明里记录上游短 SHA |
 | 板型 | 复用上游 `zte_g7615v2`（`vid=77`、256 MiB SPI-NAND、kernel `16m@0x1700000` + ubi `216m@0x2700000`） |
 | 固件版本 | `DISTRIB_REVISION` = `r<构建号>-<本仓库短SHA>`，例如 `r43-f725476` |
@@ -96,7 +96,6 @@ gh workflow run build.yml -f publish_release=true
 | `check` | `git ls-remote` 取上游 HEAD，与最新 Release tag 比对 |
 | `Clone fxfall/ZWRT (master)` | `--depth=1` 克隆；算出 `sha` / `full` / `date` / `tag=g7615v2xe-<日期>-<短SHA>-r<构建号>` |
 | `Set firmware revision & fwupdate source` | 写 `zwrt/version` = `r<构建号>-<本仓库短SHA>`，用 `getver.sh` 回读校验；装 `board/96-fwupdate-repo` 进 `base-files` |
-| `Patch board DTS (panel LED mapping)` | `scripts/patch_dts_leds.py` 原地改 dts：power/wlan 交换 GPIO、WPS 线号 5→6，宽带 `led-net` net→internet、存储 `led-usb` USB→storage、光纤 `led-pon` pon→fiber；断言 `function=internet/storage/fiber`、`led-wps`、`pwm-leds`；不再改动内核 config（`kmod-leds-pwm` 由机型 mk 选取） |
 | `Restore ccache & dl` | `actions/cache` 恢复 `zwrt/.ccache` 与 `zwrt/dl`，key 跟 `configs/**`、`scripts/**` 的 hash 走 |
 | `Purge Go module cache` | 删 `zwrt/dl/go-mod-cache`（半截缓存会让 Go 生态包报子包缺失） |
 | `Update & install feeds` | 先往 `feeds.conf.default` 追加 Vantage 主题 feed（`^f5bcbb4` 锁 v1.4.1），再 `feeds update -a` + `install -a`，断言 `feeds/luci`、`feeds/vantage/luci-theme-vantage` 存在（不装 feed 直接 defconfig 会把所有 `luci-app-*` 静默裁成 n） |
@@ -123,7 +122,6 @@ packages/mdns/                Mdns 二进制包（Release 取 ELF + init/config 
 packages/luci-app-mdns/       Mdns 的 LuCI 面板（JS 视图 + 菜单 + ACL）
 packages/wg-server/           WireGuard 服务端播种包（90-wg-server + wg-client）
 board/96-fwupdate-repo        首启把「固件更新」检查源改成本仓库
-scripts/patch_dts_leds.py     构建期修正面板灯 dts
 scripts/patch_package_lists.py 构建期剥离上游写死的默认包（design 主题 / cpufreq 面板 / ZTE SQM 面板）
 scripts/patch_luci_menu.py    构建期摘掉 luci-mod-system 里的「LED 配置」「挂载点」菜单
 scripts/check_dtb_leds.py     出包后按 FDT 结构块校验灯位（不依赖 dtc 文本）
@@ -155,7 +153,7 @@ apk list --installed | grep -E 'mdns|passwall|xray|wireguard'
 
 ## 面板指示灯（13 盏，真机逐盏核对）
 
-面板共 13 盏，按丝印从左到右：电源、光纤接入、光信号、宽带、光下联、2.5G口、iTV、千兆口3、千兆口4、电话、无线、WPS、存储。做法是把灯全灭后一次只点一盏，看物理丝印亮哪个。上游 dts 有四处与实际不符（两盏接反、一盏线号差一位、三盏 function 名不符），构建期由 `scripts/patch_dts_leds.py` 修掉：
+面板共 13 盏，按丝印从左到右：电源、光纤接入、光信号、宽带、光下联、2.5G口、iTV、千兆口3、千兆口4、电话、无线、WPS、存储。做法是把灯全灭后一次只点一盏，看物理丝印亮哪个。最初核对时上游 dts 与真机有四处不符（两盏接反、一盏线号差一位、三盏 function 名不符），现已通过上游 PR #841 全部合入 `master`；蓝本**不再在构建期改 DTS**，仅在出包后由 `scripts/check_dtb_leds.py` 解析 DTB 核验灯位落地。下表为逐盏实测对照：
 
 | 位置 | 丝印 | sysfs | 实际驱动 | 上游写法 | 处理 |
 |---|---|---|---|---|---|
@@ -227,6 +225,13 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 内置的 `mdns` 是预编译二进制，改代码要在 `18110512616/mdns` 出 Release，再回本仓库改 `PKG_VERSION` / `PKG_HASH`
 
 ## 版本记录
+
+### v1.0.28
+
+- **精简蓝本：撤掉已被上游全量覆盖的 LED DTS 补丁**。上游 PR #841 合入 `master` 后，电源/无线 GPIO 交换、WPS 线号 5→6、`internet`/`storage`/`fiber` function、pwm 光纤灯（`led-pon` 通道 3、INVERTED）全部已在上游 DTS 落地，原 `scripts/patch_dts_leds.py` 对 `master` 已是纯幂等空转（全跳过、不写文件）。
+  - 删除 `scripts/patch_dts_leds.py`；撤掉 `build.yml` 里「Patch board DTS」步骤及其 DTS 文本断言（`led-power/wlan/wps/led-pon`、`internet/storage/fiber`、pwm 通道 3 的 grep）。
+  - **保留**出包后 DTB 核验 `scripts/check_dtb_leds.py`：只读编译产物 FDT 结构块核对灯位/线号/function，不依赖蓝本补丁，作为上游灯位跑偏的出包护栏。
+  - 蓝本已无「上游仍缺、需自己补」的独有 LED 改动；`kmod-leds-pwm` 继续由机型 mk 选取，蓝本不碰内核 config。
 
 ### v1.0.27
 

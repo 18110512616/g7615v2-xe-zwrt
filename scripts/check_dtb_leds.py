@@ -6,7 +6,7 @@
 规则永远命中空文本而误判。这里直接解析 FDT 结构块，按节点名读 `gpios` 单元格与
 `function` 字符串，不再依赖 dtc 的文本输出格式。
 
-真机实测基准（见 patch_dts_leds.py 注释）：
+真机实测基准（与上游 master `zx279133-zte-g7615v2.dts` 一致，出包后核验 DTB 落地）：
     电源  led-power  gpio1 6   function power
     无线  led-wlan   gpio1 13  function wlan
     WPS   led-wps    gpio0 6   function wps

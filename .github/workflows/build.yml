@@ -129,34 +129,6 @@ jobs:
             zwrt/package/base-files/files/etc/uci-defaults/96-fwupdate-repo
           ls -l zwrt/package/base-files/files/etc/uci-defaults/96-fwupdate-repo
 
-      - name: Patch board DTS (panel LED mapping)
-        run: |
-          # 上游 zx279133-zte-g7615v2.dts 的面板灯定义与真机不符（逐盏实测）：
-          #   1) 「电源」与「无线」写反：真机 gpio1 6 = 电源、gpio1 13 = 无线
-          #   2) WPS 线号差一位：上游 gpio0 5 点不亮，真机 WPS = gpio0 6（GPIO 518）
-          #   3) function 名与丝印不符：宽带 led-net "net"→"internet"、存储 led-usb USB→"storage"、光纤 led-pon "pon"→"fiber"
-          #   4) 「光纤接入」不挂 GPIO，由 pwm@14f10000 通道 3 调光，上游已带 led-pon pwm 节点，只改 function
-          #   5) 第 5 盏「光下联」上游 2026-12 起声明了 led-fttr（&zx279201），脚本只保留并校验不抢占上面三盏
-          DTS=zwrt/target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-g7615v2.dts
-          test -f "$DTS" || { echo "::error::找不到 $DTS"; exit 1; }
-          python3 scripts/patch_dts_leds.py "$DTS"
-          grep -n -A 4 'led_power: led-power' "$DTS"
-          grep -n -A 5 'led-wlan {' "$DTS"
-          grep -n -A 4 'led-wps {' "$DTS"
-          grep -n -A 6 'led-pon {' "$DTS"
-          # 改名后的两盏必须落地（宽带 / 存储）
-          for fn in internet storage; do
-            grep -q "function = \"$fn\";" "$DTS" \
-              && echo "OK      LED function=$fn" \
-              || { echo "::error::DTS 中缺少 function=$fn"; exit 1; }
-          done
-          # 光纤接入灯：pwm-leds 节点 + 通道 3（节点名 led-pon，function fiber）
-          grep -q 'compatible = "pwm-leds";' "$DTS" \
-            && grep -q 'function = "fiber";' "$DTS" \
-            && grep -qE 'pwms = <&pwm 3 ' "$DTS" \
-            && echo "OK      led-pon(fiber) -> &pwm 通道 3" \
-            || { echo "::error::DTS 缺少 led-pon / pwm-leds（光纤接入灯）"; exit 1; }
-
       # 必须在 clone 之后恢复缓存：zwrt/ 非空会让 git clone 失败
       - name: Restore ccache & dl
         uses: actions/cache@v4
