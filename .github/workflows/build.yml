@@ -207,11 +207,11 @@ jobs:
           # 「LED 配置」「挂载点」与 luci-mod-system 同包，删包会毁掉整个系统菜单，改菜单定义
           python3 scripts/patch_luci_menu.py zwrt
           echo "===== 剥完后的包清单 ====="
-          grep -n -A 15 '^ZTE_ONU_COMMON_PACKAGES' zwrt/target/linux/zte/image/pon-onus.mk
-          grep -n -B 3 -A 1 'autocore' zwrt/target/linux/zte/zx279133/target.mk
-          grep -n -A 12 '^  DEVICE_PACKAGES' zwrt/target/linux/zte/image/boards/community/zte_g7615v2.mk
+          grep -n -A 15 '^ZTE_ONU_COMMON_PACKAGES' zwrt/target/linux/zte/image/pon-onus.mk || true
+          grep -n -B 3 -A 1 'autocore' zwrt/target/linux/zte/zx279133/target.mk || true
+          grep -n -A 12 '^  DEVICE_PACKAGES' zwrt/target/linux/zte/image/boards/community/zte_g7615v2.mk || true
           echo "===== Config.in 剩余 select ====="
-          grep -n 'select PACKAGE_luci' zwrt/target/linux/zte/image/Config.in
+          grep -n 'select PACKAGE_luci' zwrt/target/linux/zte/image/Config.in || true
           # prplmesh 必须已经从机型包清单里剥掉（mesh 控制器只留 zmeshd）
           if grep -q 'ZTE_WIFI_MESH_PACKAGES' zwrt/target/linux/zte/image/boards/community/zte_g7615v2.mk; then
             echo "::error::机型 DEVICE_PACKAGES 里仍有 prplmesh 引用"; exit 1
@@ -222,9 +222,10 @@ jobs:
             echo "::error::Config.in 仍有 luci-app-zte-sqm 的 select"; exit 1
           fi
           echo "OK      Config.in 已无 SQM 面板 select"
-          # bootstrap 必须还在（design 删掉后 LuCI 不能一个主题都不剩）
-          grep -q 'luci-theme-bootstrap' zwrt/target/linux/zte/image/pon-onus.mk \
-            && echo "OK      luci-theme-bootstrap 保留" \
+          # bootstrap 必须还在（design 删掉后 LuCI 不能一个主题都不剩）：上游 mk 已不再硬编码主题，
+          # bootstrap 由蓝本 defconfig 选入，这里改查 defconfig（最终 .config 层另有正向断言兜底）
+          grep -q '^CONFIG_PACKAGE_luci-theme-bootstrap=y$' configs/g7615v2-xe.config \
+            && echo "OK      luci-theme-bootstrap 保留（defconfig 选入）" \
             || { echo "::error::bootstrap 主题被误删"; exit 1; }
           # menu.d 里不能残留
           for k in 'admin/system/leds' 'admin/system/mounts'; do

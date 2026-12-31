@@ -4,7 +4,7 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.0.24** |
+| 版本 | **v1.0.25** |
 | 上游 | `fxfall/ZWRT@master`，每次构建实时拉 HEAD，不锁 commit；Release tag 与说明里记录上游短 SHA |
 | 板型 | 复用上游 `zte_g7615v2`（`vid=77`、256 MiB SPI-NAND、kernel `16m@0x1700000` + ubi `216m@0x2700000`） |
 | 固件版本 | `DISTRIB_REVISION` = `r<构建号>-<本仓库短SHA>`，例如 `r43-f725476` |
@@ -227,6 +227,12 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 内置的 `mdns` 是预编译二进制，改代码要在 `18110512616/mdns` 出 Release，再回本仓库改 `PKG_VERSION` / `PKG_HASH`
 
 ## 版本记录
+
+### v1.0.25
+
+- **修复上游 master 包清单调整导致的构建失败（#54）**：上游 `master` 近期把 `autocore` 从 `target/linux/zte/zx279133/target.mk` 的 `DEFAULT_PACKAGES` 整段移除、`luci-theme-bootstrap` 也不再硬编码进 `pon-onus.mk`。蓝本 `build.yml` 里两处诊断性 `grep` 在无匹配时于 `bash -e` 下提前退出（后续断言全被跳过），bootstrap 保留断言又去查已不含该主题的上游 mk 源码，造成误判。
+  - 诊断性 `grep` 末尾补 `|| true`，无匹配不再中断脚本；bootstrap 保留断言改为核对蓝本 `configs/g7615v2-xe.config` 中 `CONFIG_PACKAGE_luci-theme-bootstrap=y`（主题由 defconfig 选入，最终 `.config` 层另有正向断言兜底）。
+  - 本地浅克隆上游 `master` 套剥离脚本实跑 rc=0：`pon-onus.mk` 剥 sqm 两包与 design 主题、`g7615v2.mk` 剥 mesh 变量引用、`Config.in` 摘掉 sqm select，块结构收尾合法、无残留包。
 
 ### v1.0.24
 
