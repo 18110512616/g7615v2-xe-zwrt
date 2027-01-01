@@ -357,13 +357,6 @@ jobs:
           sha256sum *.manifest *.json *.buildinfo >> SHA256SUMS.txt 2>/dev/null || true
           cat SHA256SUMS.txt
 
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: g7615v2xe-${{ steps.zwrt.outputs.sha }}
-          path: release/
-          retention-days: 30
-
       - name: Publish Release
         if: ${{ inputs.publish_release != 'false' }}
         uses: softprops/action-gh-release@v2

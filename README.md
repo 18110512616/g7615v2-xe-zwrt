@@ -4,7 +4,7 @@
 
 | 项 | 值 |
 |---|---|
-| 版本 | **v1.0.28** |
+| 版本 | **v1.0.29** |
 | 上游 | `fxfall/ZWRT@master`，每次构建实时拉 HEAD，不锁 commit；Release tag 与说明里记录上游短 SHA |
 | 板型 | 复用上游 `zte_g7615v2`（`vid=77`、256 MiB SPI-NAND、kernel `16m@0x1700000` + ubi `216m@0x2700000`） |
 | 固件版本 | `DISTRIB_REVISION` = `r<构建号>-<本仓库短SHA>`，例如 `r43-f725476` |
@@ -24,7 +24,7 @@
 | `SHA256SUMS.txt` | 覆盖上面全部镜像 + manifest / buildinfo / json |
 | `*.manifest` / `*.buildinfo` / `*.json` | 上游产物清单与构建信息 |
 
-Release 长期保留，Actions Artifacts 保留 30 天。
+固件只发布到 Release（长期保留），不再上传 Actions Artifacts，避免每次构建的镜像挤占仓库 Actions 存储配额。
 
 ## 内置组件
 
@@ -107,7 +107,7 @@ gh workflow run build.yml -f publish_release=true
 | `Collect artifacts` | 拷 `bin/targets/zte/zx279133/*`；断言 initramfs 与 sysupgrade 存在；生成并校验 fwupdate 镜像名；manifest 正向 14 项 + 反向 12 项 |
 | `Patch initramfs into writable memory build` | `fit_patch.py` 出 `-mod.itb`，`--check` 校验全部子镜像 hash，再用 `check_dtb_leds.py` 解析 DTB 结构块核对灯位 |
 | `Write SHA256SUMS` | 覆盖 `*.itb` / `*.bin` / `*.dtb` 与 `*.manifest` / `*.json` / `*.buildinfo` |
-| `Upload artifacts` / `Publish Release` | Artifacts 30 天；Release 受 `publish_release` 控制，正式发布（非 draft/prerelease） |
+| `Publish Release` | 直接把本地 `release/` 产物发到 Release，受 `publish_release` 控制，正式发布（非 draft/prerelease）；不再额外上传 Actions Artifacts |
 
 正向断言（少一项即失败）：目标平台 3 项、`INITRAMFS`/`SQUASHFS`、`CCACHE`、`luci-app-fwupdate`、`luci-app-ttyd`、`mdns`、`luci-app-mdns`、`luci-app-passwall` + 中文包 + `_INCLUDE_Xray`、`xray-core`、`kmod-nft-tproxy`、`kmod-nft-socket`、`v2ray-geoip`、`v2ray-geosite`、`kmod-wireguard`、`wireguard-tools`、`luci-proto-wireguard`、`wg-server`、`zmeshd`、`zmesh-ctl`、`luci-app-zmesh` + 中文包、`luci-theme-bootstrap`、`luci-theme-vantage` + 主题中文包、`luci-app-vantage` + 中文包、`openssh-sftp-server`。
 
@@ -225,6 +225,11 @@ echo 0 > /sys/class/leds/green:fiber/brightness                                 
 - 内置的 `mdns` 是预编译二进制，改代码要在 `18110512616/mdns` 出 Release，再回本仓库改 `PKG_VERSION` / `PKG_HASH`
 
 ## 版本记录
+
+### v1.0.29
+
+- **停止上传 Actions Artifacts，只保留 Release 出包**。原 `Upload artifacts` 步骤把整个 `release/`（约 175 MiB 镜像）作为 Actions 临时产物保留 30 天，正式固件已同时发到 Release，这份冗余副本会反复挤占仓库 Actions 存储配额、容易触发存储满报错。
+  - 删除 `build.yml` 的 `actions/upload-artifact@v4` 步骤；`Publish Release` 直接读取本地 `release/` 目录打包发布，不依赖 Artifacts，产物清单与校验和不变。
 
 ### v1.0.28
 
